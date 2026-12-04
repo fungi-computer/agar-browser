@@ -1,0 +1,95 @@
+{
+  "name": "@fungi.computer/agar-browser",
+  "version": "0.0.1",
+  "author": "Levi <levi@technomancy.dev>",
+  "description": "Authenticated App browser connections and React page mounting",
+  "type": "module",
+  "sideEffects": false,
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "files": [
+    "dist",
+    "docs/api",
+    "README.md",
+    "LICENSE"
+  ],
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./react": {
+      "types": "./dist/react.d.ts",
+      "import": "./dist/react.js"
+    }
+  },
+  "scripts": {
+    "build": "pnpm run clean && tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run",
+    "lint": "eslint src test --max-warnings=0 && ../../node_modules/.bin/oxlint --config ../../oxlint.config.ts --deny-warnings src test",
+    "format:check": "node ../../tooling/repository/scripts/format-package-check.mjs",
+    "lint:anti-slop": "node ../../tooling/repository/scripts/lint-package-anti-slop.mjs",
+    "clean": "node --input-type=module --eval \"import { rm } from 'node:fs/promises'; await rm('dist', { recursive: true, force: true });\"",
+    "docs": "tsx ../../tooling/repository/src/docs/cli.ts check --root ../..",
+    "docs:write": "tsx ../../tooling/repository/src/docs/cli.ts write --root ../..",
+    "pack": "mkdir -p ../../.botanical/agar-browser-pack && pnpm pack --pack-destination \"$PWD/../../.botanical/agar-browser-pack\"",
+    "smoke": "node test/stranger/runtime.mjs",
+    "stranger": "tsx ../../tooling/repository/src/artifacts/cli.ts --repo-root ../.. .",
+    "prepack": "node scripts/prepare-package.mjs",
+    "test:nightly": "node --test test/browser-bridge-nested-frame.browser.mjs"
+  },
+  "dependencies": {
+    "@fungi.computer/agar": "workspace:*",
+    "@fungi.computer/capnweb": "workspace:*",
+    "@fungi.computer/cairn": "workspace:*",
+    "@fungi.computer/whistle": "workspace:*",
+    "@fungi.computer/stipe": "workspace:*",
+    "effect": "4.0.2",
+    "@opentui/keymap": "0.5.10"
+  },
+  "peerDependencies": {
+    "react": "^18.3.1 || ^19.2.0",
+    "react-dom": "^18.3.1 || ^19.2.0",
+    "@tanstack/react-query": "^5.102.8"
+  },
+  "devDependencies": {
+    "@types/node": "24.13.3",
+    "@types/react": "18.3.3",
+    "esbuild": "0.28.2",
+    "jsdom": "29.0.1",
+    "playwright": "1.62.1",
+    "react": "18.3.1",
+    "react-dom": "18.3.1",
+    "typescript": "5.9.3",
+    "vitest": "4.1.11",
+    "@types/react-dom": "18.3.0",
+    "@tanstack/react-query": "5.102.8",
+    "zod": "4.4.3"
+  },
+  "license": "MIT",
+  "botanical": {
+    "role": "package",
+    "operations": {
+      "lint": "required",
+      "typecheck": "required",
+      "build": "required",
+      "test": "required",
+      "docs": "required",
+      "pack": "required",
+      "smoke": "required",
+      "stranger": "required"
+    }
+  },
+  "publishConfig": {
+    "directory": ".botanical/package",
+    "linkDirectory": false
+  },
+  "engines": {
+    "node": ">=24.0.0"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/fungi-computer/agar-browser.git"
+  }
+}

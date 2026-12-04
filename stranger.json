@@ -1,0 +1,106 @@
+{
+  "expectedTarballFiles": [
+    "package/LICENSE",
+    "package/README.md",
+    "package/dist/connect.d.ts",
+    "package/dist/connect.js",
+    "package/dist/index.d.ts",
+    "package/dist/index.js",
+    "package/dist/internal/app-session.d.ts",
+    "package/dist/internal/app-session.js",
+    "package/dist/internal/back-inputs.d.ts",
+    "package/dist/internal/back-inputs.js",
+    "package/dist/internal/browser-bridge.d.ts",
+    "package/dist/internal/browser-bridge.js",
+    "package/dist/internal/capabilities.d.ts",
+    "package/dist/internal/capabilities.js",
+    "package/dist/internal/commands.d.ts",
+    "package/dist/internal/commands.js",
+    "package/dist/react-mount.d.ts",
+    "package/dist/react-mount.js",
+    "package/dist/react.d.ts",
+    "package/dist/react.js",
+    "package/docs/api/README.md",
+    "package/docs/api/index.md",
+    "package/docs/api/modules.md",
+    "package/docs/api/react.md",
+    "package/package.json"
+  ],
+  "localDependencies": [
+    "../agar",
+    "../../forks/capnweb",
+    "../cairn",
+    "../stipe",
+    "../whistle"
+  ],
+  "runtimeFixture": "test/stranger/runtime.mjs",
+  "typechecks": [
+    {
+      "fixture": "test/stranger/consumer.mts",
+      "environment": {
+        "types": ["react", "react-dom"],
+        "lib": ["ES2024", "DOM", "ESNext.Disposable"],
+        "skipLibCheck": false
+      }
+    }
+  ],
+  "consumerDevDependencies": {
+    "esbuild": "0.28.2",
+    "playwright": "1.62.1",
+    "react": "18.3.1",
+    "react-dom": "18.3.1",
+    "@tanstack/react-query": "5.102.8",
+    "@types/react": "18.3.3",
+    "@types/react-dom": "18.3.0",
+    "zod": "4.4.3"
+  },
+  "docs": {
+    "sigil": "installApps",
+    "home": {
+      "lead": "Connect an App page to its host and mount it with React.",
+      "example": {
+        "file": "home.ts",
+        "title": "Connect your App",
+        "caption": "Receive the host context and release the page connection when it closes."
+      },
+      "ladder": {
+        "start": [
+          {
+            "title": "Quickstart",
+            "href": "/quickstart/",
+            "description": "Run the first example and follow its host setup instructions."
+          }
+        ],
+        "tasks": [
+          {
+            "title": "Core concepts",
+            "href": "/concepts/",
+            "description": "Understand the package contract and host responsibilities."
+          },
+          {
+            "title": "Examples",
+            "href": "/examples/",
+            "description": "Find examples and the checks that exercise them."
+          }
+        ],
+        "reference": [
+          {
+            "title": "API reference",
+            "href": "/api/",
+            "description": "Browse the exported types, methods and schemas."
+          },
+          {
+            "title": "Install",
+            "href": "/install/",
+            "description": "Check entrypoints, dependencies and runtime requirements."
+          },
+          {
+            "title": "Status and limits",
+            "href": "/status/",
+            "description": "Read stability, limits and errors."
+          }
+        ]
+      }
+    }
+  }
+}

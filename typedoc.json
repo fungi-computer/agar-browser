@@ -1,0 +1,20 @@
+{
+  "$schema": "https://typedoc.org/schema.json",
+  "extends": "../../tooling/docs/typedoc.base.json",
+  "name": "@fungi.computer/agar-browser",
+  "entryPoints": ["src/index.ts", "src/react.ts"],
+  "tsconfig": "tsconfig.json",
+  "out": "docs/api",
+  "readme": "docs/overview.md",
+  "requiredToBeDocumented": [
+    "Enum",
+    "EnumMember",
+    "Variable",
+    "Function",
+    "Class",
+    "Interface",
+    "Method",
+    "Accessor",
+    "TypeAlias"
+  ]
+}
