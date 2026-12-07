@@ -697,8 +697,7 @@ describe("Computer refusal", () => {
     const failed = refuse("HOST_FAILURE");
     expect(failed).toEqual({
       reason: "failed",
-      message:
-        "The host stopped answering. Reopen the App or reload the workspace.",
+      message: "Your Computer isn't answering right now.",
       action: "retry",
     });
     expect(JSON.stringify(failed)).not.toContain("private");
@@ -720,9 +719,7 @@ describe("Computer refusal", () => {
     });
     expect(
       describeComputerRefusal({ error: "unavailable", ref: "req_1" }).message,
-    ).toBe(
-      "The Computer didn't answer, and we don't know why yet (ref req_1).",
-    );
+    ).toBe("Your Computer isn't answering right now (ref req_1).");
     // A code outside the Computer's vocabulary is not a refusal value.
     expect(describeComputerRefusal({ error: "future_code" }).message).toBe(
       "The App couldn't complete this request.",

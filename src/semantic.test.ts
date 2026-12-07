@@ -149,7 +149,7 @@ it.each(["https://app.example", "null"])(
       expect(messageTargets.get(app)).toEqual([
         origin === "null" ? "*" : origin,
       ]);
-      expect(messageTargets.get(host)).toEqual(["*", "*"]);
+      expect(messageTargets.get(host)).toEqual(["*", "*", "*"]);
       await expectDuplicateMountRejected(app, host);
       disposePair(root, mounted);
     } finally {
@@ -167,7 +167,7 @@ it("LAW: a page retries its handshake when the replacement host starts listening
   const originalWindow = replaceWindow(app);
   try {
     const appPromise = connectApp({ host: "parent" });
-    expect(messageTargets.get(host)).toEqual(["*", "*"]);
+    expect(messageTargets.get(host)).toEqual(["*", "*", "*"]);
     const hostPromise = connectAppHost({
       appWindow: asBrowserWindow(app),
       hostWindow: asBrowserWindow(host),
@@ -1386,7 +1386,7 @@ it("LAW: a broken transferred port before RPC connect rejects instead of hanging
     launch: mountedLaunch(),
   });
   app.parent.postMessage(
-    { protocolVersion: APP_PROTOCOL_VERSION, type: "fungi.app.ready.v3" },
+    { protocolVersion: APP_PROTOCOL_VERSION, type: "fungi.app.ready.v4" },
     host.origin,
   );
   await expect(pending).rejects.toMatchObject({ code: "DISCONNECTED" });

@@ -1,5 +1,6 @@
 import * as z from "zod";
 import * as Redacted from "effect/Redacted";
+import * as Schema from "effect/Schema";
 import { QueryObserver } from "@tanstack/react-query";
 import {
   capabilityQuery,
@@ -122,7 +123,24 @@ const handlers = (
   showToast: () => Promise.resolve(undefined),
 });
 
-it.each([2, 3] as const)(
+/**
+ * The strict setup grammar that protocol-2 and protocol-3 Apps published before
+ * 11-27 decode with, frozen here: it has neither `computer` (11-27) nor
+ * `completion` (12-01), and refuses any property it does not know.
+ */
+const frozenSetupState = Schema.Literals(["ready", "missing", "unknown"]);
+const decodeFrozenSetup = Schema.decodeUnknownSync(
+  Schema.Struct({
+    models: frozenSetupState,
+    media: frozenSetupState,
+    git: frozenSetupState,
+    terminal: Schema.Literals(["ready", "exec-only", "missing", "unknown"]),
+    terminalReason: Schema.optional(Schema.String),
+  }),
+  { onExcessProperty: "error" },
+);
+
+it.each([2, 3, 4] as const)(
   "pins protocol %s for bootstrap, probe, update and reconfiguration",
   async (protocolVersion) => {
     const host = new FakeWindow("https://host.example");
@@ -147,6 +165,14 @@ it.each([2, 3] as const)(
           ...launch().context.value,
           computerId: "one",
           computerName: "Workshop",
+          setup: {
+            completion: "pending" as const,
+            models: "unknown" as const,
+            media: "unknown" as const,
+            git: "unknown" as const,
+            terminal: "unknown" as const,
+            computer: { state: "queued" as const, position: 2 },
+          },
         },
       },
     };
@@ -209,6 +235,17 @@ it.each([2, 3] as const)(
       await eventually(() => facts.length === 4);
       expect(facts.map((fact) => fact.version).sort()).toEqual([1, 1, 2, 3]);
       for (const fact of facts) {
+        // Protocols 2 and 3 predate the Team's setup completion and a queued
+        // Computer; their strict grammar decodes what they are sent.
+        if (protocolVersion === 4)
+          expect(fact.value.setup).toEqual(selected.context.value.setup);
+        else
+          expect(decodeFrozenSetup(fact.value.setup)).toEqual({
+            models: "unknown",
+            media: "unknown",
+            git: "unknown",
+            terminal: "unknown",
+          });
         if (protocolVersion === 2)
           expect(fact.value).not.toHaveProperty("computerName");
         else
@@ -231,6 +268,59 @@ it.each([2, 3] as const)(
   },
 );
 
+it("negotiates protocol 4 when the host attaches mid-batch, after the v4 offer", async () => {
+  const controller = new AbortController();
+  const host = new FakeWindow("https://host.example");
+  const app = new FakeWindow("https://app.example");
+  const connected: AppConnectMessage[] = [];
+  vi.spyOn(app, "postMessage").mockImplementation((data) => {
+    if (data.type === "fungi.app.connect") connected.push(data);
+  });
+  const pending = connectAppHost({
+    appWindow: asBrowserWindow(app),
+    expectedAppOrigin: app.origin,
+    handlers: handlers(),
+    hostWindow: asBrowserWindow(host),
+    launch: launch(),
+    signal: controller.signal,
+  });
+  // The v4 offer of this batch was posted before the listener attached.
+  host.dispatchEvent(message(app, app.origin, [], 3));
+  host.dispatchEvent(message(app, app.origin, [], 2));
+  expect(connected).toEqual([]);
+  // The next resend cycle brings the whole batch again.
+  host.dispatchEvent(message(app, app.origin, [], 4));
+  expect(connected.map((offer) => offer.protocolVersion)).toEqual([4]);
+  host.dispatchEvent(message(app, app.origin, [], 3));
+  expect(connected).toHaveLength(1);
+  controller.abort();
+  await expect(pending).rejects.toMatchObject({ code: "CANCELLED" });
+});
+
+it("connects at the highest lower offer when no newer offer arrives", async () => {
+  const controller = new AbortController();
+  const host = new FakeWindow("https://host.example");
+  const app = new FakeWindow("https://app.example");
+  const connected: AppConnectMessage[] = [];
+  vi.spyOn(app, "postMessage").mockImplementation((data) => {
+    if (data.type === "fungi.app.connect") connected.push(data);
+  });
+  const pending = connectAppHost({
+    appWindow: asBrowserWindow(app),
+    expectedAppOrigin: app.origin,
+    handlers: handlers(),
+    hostWindow: asBrowserWindow(host),
+    launch: launch(),
+    signal: controller.signal,
+  });
+  host.dispatchEvent(message(app, app.origin, [], 2));
+  host.dispatchEvent(message(app, app.origin, [], 3));
+  await eventually(() => connected.length === 1);
+  expect(connected[0]?.protocolVersion).toBe(3);
+  controller.abort();
+  await expect(pending).rejects.toMatchObject({ code: "CANCELLED" });
+});
+
 function message(
   source: FakeWindow,
   origin: string,
@@ -242,7 +332,10 @@ function message(
     data: {
       value: {
         protocolVersion,
-        type: protocolVersion === 2 ? "fungi.app.ready" : "fungi.app.ready.v3",
+        type:
+          protocolVersion === 2
+            ? "fungi.app.ready"
+            : `fungi.app.ready.v${String(protocolVersion)}`,
       },
     },
     origin: { value: origin },
@@ -565,8 +658,8 @@ async function reconfigurationOwnsHandles(): Promise<void> {
 }
 
 async function eventually(predicate: () => boolean): Promise<void> {
-  for (let attempt = 0; attempt < 20 && !predicate(); attempt++)
-    await new Promise<void>((resolve) => setTimeout(resolve, 0));
+  for (let attempt = 0; attempt < 200 && !predicate(); attempt++)
+    await new Promise<void>((resolve) => setTimeout(resolve, 5));
   expect(predicate()).toBe(true);
 }
 

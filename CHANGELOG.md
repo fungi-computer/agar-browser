@@ -1,5 +1,22 @@
 # @fungi.computer/agar-browser
 
+## 0.2.0
+
+### Minor Changes
+
+- Changes since 0.1.3:
+
+  - fix(agar): connect at the highest ready offer in a batch
+  - fix(agar): move setup completion and a queued computer to protocol 4
+  - fix(hub): give hosted apps the team's setup facts
+  - feat(agar): word a Computer's typed 503 state and keep the cause it states
+  - fix(agar): carry the cause a Computer states when it will not answer
+
+### Patch Changes
+
+- Updated dependencies
+  - @fungi.computer/agar@0.38.0
+
 ## 0.1.3
 
 ### Patch Changes

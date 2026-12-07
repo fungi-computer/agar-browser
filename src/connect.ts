@@ -14,6 +14,7 @@ import {
   APP_PROTOCOL_VERSION,
   APP_READY_TYPE,
   APP_READY_V2_TYPE,
+  APP_READY_V3_TYPE,
 } from "@fungi.computer/agar/host-contract";
 import { parseConnect } from "@fungi.computer/agar/host-contract";
 
@@ -68,9 +69,14 @@ class PendingAppConnection {
             { protocolVersion: APP_PROTOCOL_VERSION, type: APP_READY_TYPE },
             "*",
           );
-          // Ordered offers share this pending handshake. New hosts accept v3
-          // first; strict published hosts ignore that tag and accept this v2
-          // envelope unchanged. Never retry a rejected mount or RPC operation.
+          // Ordered offers share this pending handshake. New hosts accept v4
+          // first; strict published hosts ignore the tags they do not know and
+          // accept the v3 or v2 envelope unchanged. Never retry a rejected
+          // mount or RPC operation.
+          this.#appWindow.parent.postMessage(
+            { protocolVersion: 3, type: APP_READY_V3_TYPE },
+            "*",
+          );
           this.#appWindow.parent.postMessage(
             { protocolVersion: 2, type: APP_READY_V2_TYPE },
             "*",

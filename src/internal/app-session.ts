@@ -352,14 +352,25 @@ function applyBootstrapFacts(
   state: ClientState,
   facts: ReturnType<typeof parseBootstrapFacts>,
 ): void {
-  state.context.update(facts.context.value);
-  state.theme.update(facts.theme.value);
-  state.lifecycle.update(facts.lifecycle.value);
-  state.chords.update(facts.chords.value);
-  state.versions.context = facts.context.version;
-  state.versions.theme = facts.theme.version;
-  state.versions.lifecycle = facts.lifecycle.version;
-  state.versions.chords = facts.chords.version;
+  // The host may send a newer fact as soon as the App is connected, and it can
+  // land before this bootstrap is applied. The newer fact stands; the
+  // bootstrap's older copy never replaces it.
+  if (facts.context.version > state.versions.context) {
+    state.context.update(facts.context.value);
+    state.versions.context = facts.context.version;
+  }
+  if (facts.theme.version > state.versions.theme) {
+    state.theme.update(facts.theme.value);
+    state.versions.theme = facts.theme.version;
+  }
+  if (facts.lifecycle.version > state.versions.lifecycle) {
+    state.lifecycle.update(facts.lifecycle.value);
+    state.versions.lifecycle = facts.lifecycle.version;
+  }
+  if (facts.chords.version > state.versions.chords) {
+    state.chords.update(facts.chords.value);
+    state.versions.chords = facts.chords.version;
+  }
 }
 
 function cancelled(): AppError {

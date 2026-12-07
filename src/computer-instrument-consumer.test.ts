@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { newMessagePortRpcSession, RpcTarget } from "@fungi.computer/capnweb";
 import { createCapabilityDirectory } from "./internal/capabilities.js";
+import { describeAppError } from "@fungi.computer/agar/errors";
 import {
+  describeComputerRefusal,
   readComputerFailure,
   computerInstrumentRead,
   computerInstrumentControl,
@@ -142,6 +144,95 @@ it("preserves named native Computer refusals across the HTTP boundary", async ()
     );
     expect(refused.code).toBe(code);
   }
+});
+
+it.each([
+  [
+    "boot_failed",
+    { error: "boot_failed", reason: "The machine ran out of disk." },
+    "Your Computer didn't start: The machine ran out of disk.",
+    false,
+  ],
+  [
+    "still starting",
+    { error: "unavailable", state: "starting" },
+    "Your Computer is starting.",
+    true,
+  ],
+  [
+    "queued",
+    { error: "unavailable", state: "queued", position: 3 },
+    "Your Computer is starting. Waiting for a free Computer: 2 ahead of you.",
+    true,
+  ],
+  [
+    "capacity",
+    { error: "capacity", reason: "your Team can run 1 Computers at once" },
+    "your Team can run 1 Computers at once",
+    false,
+  ],
+  [
+    "no backend",
+    { error: "no_backend" },
+    "This Computer has no machine to run commands on. Its files are still available.",
+    false,
+  ],
+])(
+  "keeps the cause a Computer's 503 states: %s",
+  async (_name, body, message, retryable) => {
+    const refused = await readComputerFailure(
+      Response.json(body, { status: 503 }),
+    );
+    expect(refused).toMatchObject({ code: "HOST_FAILURE", retryable });
+    expect(describeComputerRefusal(refused).message).toBe(message);
+    expect(describeComputerRefusal(refused).message).not.toContain(
+      "Reopen the App",
+    );
+  },
+);
+
+it("leaves a bare unavailable 503 as an unexplained retryable host failure", async () => {
+  const refused = await readComputerFailure(
+    Response.json({ error: "unavailable" }, { status: 503 }),
+  );
+  expect(refused).toMatchObject({ code: "HOST_FAILURE", retryable: true });
+  expect(refused.detail).toBeUndefined();
+});
+
+it("shows a Computer's stated sentence only in Computer chrome", async () => {
+  const refused = await readComputerFailure(
+    Response.json(
+      { error: "boot_failed", reason: "The machine ran out of disk." },
+      { status: 503 },
+    ),
+  );
+  expect(describeComputerRefusal(refused).message).toContain("ran out of disk");
+  expect(describeAppError(refused).message).not.toContain("ran out of disk");
+});
+
+it("bounds a stated reason and leaves a code it does not know to the App failure reader", async () => {
+  const long = await readComputerFailure(
+    Response.json(
+      { error: "boot_failed", reason: "x".repeat(600) },
+      { status: 503 },
+    ),
+  );
+  expect(long.detail).toBeUndefined();
+  const other = await readComputerFailure(
+    Response.json({ error: "something_new" }, { status: 503 }),
+  );
+  expect(other).toMatchObject({ code: "HOST_FAILURE", retryable: true });
+  expect(other.detail).toBeUndefined();
+});
+
+it("maps an unfunded 402 to insufficient credit", async () => {
+  const refused = await readComputerFailure(
+    Response.json({ error: "unfunded" }, { status: 402 }),
+  );
+  expect(refused).toMatchObject({
+    code: "INSUFFICIENT_CREDIT",
+    retryable: false,
+  });
 });
 
 it.each([
