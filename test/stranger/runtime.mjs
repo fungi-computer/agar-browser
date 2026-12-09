@@ -25,7 +25,7 @@ pending = connectAppHost({
   },
   handlers: {
     invokeReservedChord: async()=>{}, onDisconnect: async()=>{}, openNavigation: async()=>{},
-    reportFocus: async()=>{}, reportAgentSessionSelection: async()=>{}, showToast: async()=>{},
+    reportFocus: async()=>{}, reportAgentSessionSelection: async()=>{}, notify: async()=>{}, clearNotice: async()=>{},
     registerCommands: async()=>({update:()=>{},dispose:()=>{}})
   }
 });

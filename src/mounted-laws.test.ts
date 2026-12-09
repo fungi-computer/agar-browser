@@ -24,7 +24,14 @@ import { describe, expect, it, vi } from "vitest";
 import { act } from "react";
 import { mountApp } from "./react-mount.js";
 
-import type { AppHostRpc } from "@fungi.computer/agar/host-contract";
+import type {
+  AppHostRpc,
+  LegacyToast,
+} from "@fungi.computer/agar/host-contract";
+
+const isReadyV4 = Schema.is(
+  Schema.Struct({ type: Schema.Literal("fungi.app.ready.v4") }),
+);
 import type { AppContext } from "@fungi.computer/agar";
 import type {
   AppHostFact,
@@ -120,7 +127,8 @@ const handlers = (
     Promise.resolve({ update: () => undefined, dispose: () => undefined }),
   reportFocus: () => Promise.resolve(undefined),
   reportAgentSessionSelection: () => Promise.resolve(undefined),
-  showToast: () => Promise.resolve(undefined),
+  notify: () => Promise.resolve(undefined),
+  clearNotice: () => Promise.resolve(undefined),
 });
 
 /**
@@ -140,7 +148,7 @@ const decodeFrozenSetup = Schema.decodeUnknownSync(
   { onExcessProperty: "error" },
 );
 
-it.each([2, 3, 4] as const)(
+it.each([2, 3, 4, 5] as const)(
   "pins protocol %s for bootstrap, probe, update and reconfiguration",
   async (protocolVersion) => {
     const host = new FakeWindow("https://host.example");
@@ -237,7 +245,7 @@ it.each([2, 3, 4] as const)(
       for (const fact of facts) {
         // Protocols 2 and 3 predate the Team's setup completion and a queued
         // Computer; their strict grammar decodes what they are sent.
-        if (protocolVersion === 4)
+        if (protocolVersion >= 4)
           expect(fact.value.setup).toEqual(selected.context.value.setup);
         else
           expect(decodeFrozenSetup(fact.value.setup)).toEqual({
@@ -268,7 +276,7 @@ it.each([2, 3, 4] as const)(
   },
 );
 
-it("negotiates protocol 4 when the host attaches mid-batch, after the v4 offer", async () => {
+it("negotiates protocol 5 when the host attaches mid-batch, after the v5 offer", async () => {
   const controller = new AbortController();
   const host = new FakeWindow("https://host.example");
   const app = new FakeWindow("https://app.example");
@@ -284,13 +292,14 @@ it("negotiates protocol 4 when the host attaches mid-batch, after the v4 offer",
     launch: launch(),
     signal: controller.signal,
   });
-  // The v4 offer of this batch was posted before the listener attached.
+  // The v5 offer of this batch was posted before the listener attached.
+  host.dispatchEvent(message(app, app.origin, [], 4));
   host.dispatchEvent(message(app, app.origin, [], 3));
   host.dispatchEvent(message(app, app.origin, [], 2));
   expect(connected).toEqual([]);
   // The next resend cycle brings the whole batch again.
-  host.dispatchEvent(message(app, app.origin, [], 4));
-  expect(connected.map((offer) => offer.protocolVersion)).toEqual([4]);
+  host.dispatchEvent(message(app, app.origin, [], 5));
+  expect(connected.map((offer) => offer.protocolVersion)).toEqual([5]);
   host.dispatchEvent(message(app, app.origin, [], 3));
   expect(connected).toHaveLength(1);
   controller.abort();
@@ -779,6 +788,7 @@ async function prepareMount(
   capabilities: Parameters<typeof launch>[0] = [],
   browserAction?: AppHostHandlers["requestBrowserAction"],
   computerChoice?: () => Promise<void>,
+  extraHandlers: Partial<AppHostHandlers> = {},
 ) {
   const host = new FakeWindow("https://host.example");
   const app = new FakeWindow("https://app.example");
@@ -801,6 +811,7 @@ async function prepareMount(
       Promise.resolve({ update: () => undefined, dispose: terminalDisposer }),
     reportFocus,
     reportAgentSessionSelection: () => Promise.resolve(undefined),
+    ...extraHandlers,
   };
   if (browserAction !== undefined)
     hostHandlers = { ...hostHandlers, requestBrowserAction: browserAction };
@@ -1370,3 +1381,308 @@ it("retains the host's explicit failure once through the close acknowledgement",
     restore();
   }
 });
+
+describe("notices across protocol versions", () => {
+  it("LAW: a protocol 5 App's notices reach the host and its actions answer by key", async () => {
+    const notices: unknown[] = [];
+    const cleared: string[] = [];
+    const { mount, restore } = await prepareMount(
+      false,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      {
+        notify: (input) => {
+          notices.push(input);
+          return Promise.resolve();
+        },
+        clearNotice: (key) => {
+          cleared.push(key);
+          return Promise.resolve();
+        },
+      },
+    );
+    try {
+      const heard: unknown[] = [];
+      const stop = mount.root.ui.onNoticeAction((action) => heard.push(action));
+      expect(() => mount.root.ui.onNoticeAction(() => undefined)).toThrow(
+        /already owns/u,
+      );
+      await mount.root.ui.notify({
+        tone: "error",
+        title: "Couldn't save",
+        cause: "Disk full",
+        key: "save",
+        actions: [{ id: "retry", label: "Retry" }],
+        reach: "desktop",
+      });
+      expect(notices).toEqual([
+        {
+          tone: "error",
+          title: "Couldn't save",
+          cause: "Disk full",
+          key: "save",
+          actions: [{ id: "retry", label: "Retry" }],
+          reach: "desktop",
+        },
+      ]);
+      // It also stays in the App's own list, and a local action reaches the handler.
+      const own = mount.root.notices.snapshot();
+      expect(own.entries).toHaveLength(1);
+      expect(own.live).toHaveLength(1);
+      expect(mount.root.notices.act(own.entries[0]?.id ?? "", "retry")).toBe(
+        true,
+      );
+      expect(heard).toEqual([{ key: "save", actionId: "retry" }]);
+      heard.length = 0;
+      await expect(
+        mount.host.activateNotice({ key: "save", actionId: "retry" }),
+      ).resolves.toBe(true);
+      expect(heard).toEqual([{ key: "save", actionId: "retry" }]);
+      // Only what the App declared now reaches it.
+      await expect(
+        mount.host.activateNotice({ key: "save", actionId: "other" }),
+      ).resolves.toBe(false);
+      await expect(
+        mount.host.activateNotice({ key: "elsewhere", actionId: "retry" }),
+      ).resolves.toBe(false);
+      await mount.root.ui.clearNotice("save");
+      expect(cleared).toEqual(["save"]);
+      expect(mount.root.notices.snapshot().entries[0]?.resolved).toBe(true);
+      await expect(
+        mount.host.activateNotice({ key: "save", actionId: "retry" }),
+      ).resolves.toBe(false);
+      await expect(
+        mount.root.ui.notify({ tone: "info", title: "" }),
+      ).rejects.toMatchObject({ code: "INVALID_ARGUMENT" });
+      expect(notices).toHaveLength(1);
+      stop();
+      await mount.root.ui.notify({
+        tone: "error",
+        title: "Again",
+        key: "save",
+        actions: [{ id: "retry", label: "Retry" }],
+        reach: "desktop",
+      });
+      await expect(
+        mount.host.activateNotice({ key: "save", actionId: "retry" }),
+      ).resolves.toBe(false);
+      // Once something draws the App's own center, an App-only notice stays there.
+      const detach = mount.root.notices.attachRenderer();
+      await mount.root.ui.notify({ tone: "info", title: "Only here" });
+      expect(notices).toHaveLength(2);
+      detach();
+      // Until then it also reaches the desktop, so an error is never unseen.
+      await mount.root.ui.notify({ tone: "error", title: "Unseen otherwise" });
+      expect(notices).toHaveLength(3);
+      expect(notices[2]).toMatchObject({
+        title: "Unseen otherwise",
+        reach: "desktop",
+      });
+      mount.root.ui.onNoticeAction((action) => heard.push(action));
+      // A newer notice on a key replaces what its actions could do.
+      await mount.root.ui.notify({
+        tone: "error",
+        title: "Redone",
+        key: "save",
+        actions: [{ id: "other", label: "Other" }],
+      });
+      await expect(
+        mount.host.activateNotice({ key: "save", actionId: "retry" }),
+      ).resolves.toBe(false);
+      await expect(
+        mount.host.activateNotice({ key: "save", actionId: "other" }),
+      ).resolves.toBe(true);
+      expect(
+        mount.root.notices.snapshot().entries.map((e) => e.title),
+      ).toContain("Only here");
+    } finally {
+      mount.root.dispose();
+      mount.host.dispose();
+      restore();
+    }
+  });
+
+  it("LAW: a protocol 4 App's bare toast reaches a protocol 5 host as a notice, and it can receive no action", async () => {
+    const { notices, peer, mounted, close } = await rawPeer(4);
+    try {
+      await peer.showToast({ message: "Saved", tone: "success" });
+      await peer.showToast({ message: `${"a".repeat(130)} rest` });
+      expect(notices).toEqual([
+        { tone: "success", title: "Saved", reach: "desktop" },
+        {
+          tone: "info",
+          title: `${"a".repeat(119)}…`,
+          cause: `${"a".repeat(11)} rest`,
+          reach: "desktop",
+        },
+      ]);
+      await expect(
+        mounted.activateNotice({ key: "k", actionId: "a" }),
+      ).resolves.toBe(false);
+      expect(await peer.showToast({ message: "" })).toMatchObject({
+        ok: false,
+      });
+      expect(notices).toHaveLength(2);
+    } finally {
+      await close();
+    }
+  });
+
+  it("LAW: a protocol 5 host refuses a bare toast from a protocol 5 peer", async () => {
+    const { notices, peer, close } = await rawPeer(5);
+    try {
+      expect(await peer.showToast({ message: "Saved" })).toMatchObject({
+        ok: false,
+        error: { code: "PROTOCOL" },
+      });
+      expect(notices).toEqual([]);
+    } finally {
+      await close();
+    }
+  });
+
+  it("LAW: a protocol 5 App on a protocol 4 host sends one bare toast line and drops its actions", async () => {
+    const host = new FakeWindow("https://host.example");
+    const app = new FakeWindow("https://app.example");
+    app.parent = host;
+    app.peer = host;
+    host.peer = app;
+    const originalWindow = globalThis.window;
+    Object.defineProperty(globalThis, "window", {
+      configurable: true,
+      value: app,
+    });
+    const toasts: unknown[] = [];
+    let notified = false;
+    class V4Host extends RpcTarget {
+      connect() {
+        return Promise.resolve(rpcSuccess({ ...launch(), capabilities: [] }));
+      }
+      reportFocus() {
+        return Promise.resolve(rpcSuccess(undefined));
+      }
+      showToast(value: LegacyToast) {
+        toasts.push(value);
+        return Promise.resolve(rpcSuccess(undefined));
+      }
+      notify() {
+        notified = true;
+        return Promise.resolve(rpcSuccess(undefined));
+      }
+    }
+    const sessions: ReturnType<typeof newMessagePortRpcSession>[] = [];
+    host.addEventListener("message", (event) => {
+      if (!(event instanceof MessageEvent)) return;
+      if (!isReadyV4(event.data) || sessions.length > 0) return;
+      const channel = new MessageChannel();
+      sessions.push(newMessagePortRpcSession(channel.port1, new V4Host()));
+      app.postMessage(
+        { epoch: "epoch-4", protocolVersion: 4, type: "fungi.app.connect" },
+        host.origin,
+        [channel.port2],
+      );
+    });
+    try {
+      const root = await connectApp({ host: "parent" });
+      try {
+        await root.ui.notify({
+          tone: "error",
+          title: "Couldn't save",
+          cause: "Disk full",
+          reference: "ref_1",
+          key: "save",
+          actions: [{ id: "retry", label: "Retry" }],
+          reach: "desktop",
+        });
+        await root.ui.notify({
+          tone: "progress",
+          title: "Reconnecting",
+          key: "link",
+          reach: "desktop",
+        });
+        const detach = root.notices.attachRenderer();
+        await root.ui.notify({ tone: "info", title: "Stays in the App" });
+        detach();
+        await root.ui.clearNotice("save");
+        await root.ui.clearNotice("link");
+        expect(toasts).toEqual([
+          { message: "Couldn't save: Disk full (ref ref_1)", tone: "error" },
+          { message: "Reconnecting", tone: "info" },
+        ]);
+        expect(notified).toBe(false);
+      } finally {
+        root.dispose();
+      }
+    } finally {
+      Object.defineProperty(globalThis, "window", {
+        configurable: true,
+        value: originalWindow,
+      });
+      for (const session of sessions) disposeRpcValue(session);
+    }
+  });
+});
+
+/** A hand-written App peer pinned to one protocol, to speak what real Apps of that version speak. */
+async function rawPeer(protocolVersion: 4 | 5) {
+  const host = new FakeWindow("https://host.example");
+  const app = new FakeWindow("https://app.example");
+  const transfer = Promise.withResolvers<{
+    message: AppConnectMessage;
+    port: MessagePort;
+  }>();
+  vi.spyOn(app, "postMessage").mockImplementation((data, _origin, ports) => {
+    if (
+      data.type !== "fungi.app.connect" ||
+      !(ports?.[0] instanceof MessagePort)
+    )
+      throw new Error("Expected the host connection");
+    transfer.resolve({ message: data, port: ports[0] });
+  });
+  const notices: unknown[] = [];
+  const pending = connectAppHost({
+    appWindow: asBrowserWindow(app),
+    hostWindow: asBrowserWindow(host),
+    expectedAppOrigin: app.origin,
+    handlers: {
+      ...handlers(),
+      notify: (input) => {
+        notices.push(input);
+        return Promise.resolve();
+      },
+    },
+    launch: launch(),
+  });
+  host.dispatchEvent(message(app, app.origin, [], protocolVersion));
+  const connection = await transfer.promise;
+  class QuietPeer extends RpcTarget {
+    updateContext() {
+      return Promise.resolve(rpcSuccess(undefined));
+    }
+  }
+  const peer = newMessagePortRpcSession<AppHostRpc>(
+    connection.port,
+    new QuietPeer(),
+  );
+  const bootstrap = await peer.connect({
+    epoch: connection.message.epoch,
+    protocolVersion,
+  });
+  const mounted = await pending;
+  return {
+    notices,
+    peer,
+    mounted,
+    close: () => {
+      mounted.dispose();
+      disposeRpcValue(bootstrap);
+      disposeRpcValue(peer);
+      connection.port.close();
+      return Promise.resolve();
+    },
+  };
+}

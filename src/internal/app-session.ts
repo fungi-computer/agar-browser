@@ -16,12 +16,19 @@ import {
 import type { AppContext, AppLifecycle } from "@fungi.computer/agar";
 import type { AppRoot } from "@fungi.computer/agar";
 import type {
+  AppNoticeActionHandler,
   AppStatusAction,
   AppStatusActionHandler,
   AppStatusItem,
   HostUi,
 } from "@fungi.computer/agar";
 import { statusActionAllowed } from "@fungi.computer/agar";
+import {
+  createNoticeCenter,
+  type NoticeCenter,
+  type NoticeSource,
+} from "@fungi.computer/agar/notices";
+import type { NoticeActivation } from "@fungi.computer/agar";
 import type {
   AppBackHandler,
   AppForwardHandler,
@@ -87,7 +94,10 @@ import {
   parseSetupOutcomeResult,
   parseReservedChords,
   parseTheme,
-  parseToast,
+  legacyToastFor,
+  parseNotice,
+  parseNoticeActivation,
+  parseNoticeKey,
   parseVoidResult,
 } from "@fungi.computer/agar/host-contract";
 
@@ -105,6 +115,11 @@ type ClientState = {
   /** The last navigation report; activations must match it. */
   navigation: AppNavigationState;
   statusAction?: AppStatusActionHandler;
+  noticeAction?: AppNoticeActionHandler;
+  /** The action ids the App declared on each live notice key; activations must match. */
+  readonly noticeActions: Map<string, ReadonlySet<string>>;
+  /** Keys the desktop was told about, so a clear reaches it too. */
+  readonly desktopNoticeKeys: Set<string>;
   /** What the App last declared for its status bar; actions must match it. */
   statusItems: readonly AppStatusItem[];
   /** What the App last published; browser back inputs follow it. */
@@ -210,6 +225,25 @@ class AppClientTarget extends RpcTarget implements AppClientRpc {
       return rpcSuccess(await (this.#state.statusAction?.(action) ?? false));
     } catch (cause) {
       return rpcFailure<boolean>(cause);
+    }
+  }
+
+  activateNotice(value: NoticeActivation) {
+    try {
+      if (this.#disposed) throw disconnected();
+      const action = parseNoticeActivation(value);
+      // A shell's stale copy can still send an action the App has since
+      // dropped or resolved; only what it declares now reaches the App.
+      const handler = this.#state.noticeAction;
+      if (
+        handler === undefined ||
+        !this.#state.noticeActions.get(action.key)?.has(action.actionId)
+      )
+        return Promise.resolve(rpcSuccess(false));
+      handler(action);
+      return Promise.resolve(rpcSuccess(true));
+    } catch (cause) {
+      return Promise.resolve(rpcFailure<boolean>(cause));
     }
   }
 
@@ -399,6 +433,8 @@ function createBrokenPromise(remote: RpcStub<AppHostRpc>): Promise<never> {
 function createClientState(): ClientState {
   return {
     hostClosing: false,
+    noticeActions: new Map(),
+    desktopNoticeKeys: new Set(),
     statusItems: [],
     navigation: { canGoBack: false, canGoForward: false },
     bindings: createLocalBindingState(),
@@ -423,6 +459,7 @@ function createRoot(options: {
   readonly options: {
     readonly onDisposed: () => void;
     readonly port: MessagePort;
+    readonly protocolVersion: AppProtocolVersion;
     readonly window: Window;
   };
   readonly remote: RpcStub<AppHostRpc>;
@@ -491,6 +528,10 @@ function createRootRuntime(
           options.state.forward = undefined;
           options.state.activate = undefined;
           options.state.statusAction = undefined;
+          options.state.noticeAction = undefined;
+          options.state.noticeActions.clear();
+          options.state.desktopNoticeKeys.clear();
+          localNotices.dispose();
         },
         () => {
           capabilities.disconnect();
@@ -534,7 +575,18 @@ function createRootRuntime(
     },
     options.state.bindings,
   );
-  const ui = createRootUi(options.remote, assertConnected, options.state);
+  const notices = createNoticeCenter();
+  const localNotices = notices.source({ id: "app", label: "" }, (action) => {
+    options.state.noticeAction?.(action);
+  });
+  const ui = createRootUi(
+    options.remote,
+    assertConnected,
+    options.state,
+    options.options.protocolVersion,
+    notices,
+    localNotices,
+  );
   const appWindow = createAppWindow(
     options.state,
     options.remote,
@@ -588,6 +640,7 @@ function createRootRuntime(
     dispose,
     identity,
     lifecycle: options.state.lifecycle,
+    notices,
     theme: options.state.theme,
     ui,
     window: appWindow,
@@ -678,6 +731,9 @@ function createRootUi(
   remote: RpcStub<AppHostRpc>,
   assertConnected: () => void,
   state: ClientState,
+  protocolVersion: AppProtocolVersion,
+  notices: NoticeCenter,
+  local: NoticeSource,
 ): HostUi {
   return Object.freeze({
     async requestComputerChoice() {
@@ -759,9 +815,62 @@ function createRootUi(
         parseVoidResult,
       );
     },
-    async showToast(input: Parameters<HostUi["showToast"]>[0]) {
+    async notify(input: Parameters<HostUi["notify"]>[0]) {
       assertConnected();
-      await callRpc(remote.showToast(parseToast(input)), parseVoidResult);
+      const notice = parseNotice(input);
+      // Every notice lands in the App's own center.
+      local.report(notice);
+      // It leaves for the desktop when it asks to, and also when nothing draws
+      // this App's own center yet: an error must never go unseen.
+      const toDesktop =
+        notice.reach === "desktop" || !notices.snapshot().rendererAttached;
+      if (notice.key !== undefined) {
+        // Only what the App declared on this key's latest notice can be used.
+        if (toDesktop) {
+          state.desktopNoticeKeys.add(notice.key);
+          state.noticeActions.set(
+            notice.key,
+            new Set((notice.actions ?? []).map((action) => action.id)),
+          );
+        } else {
+          state.noticeActions.delete(notice.key);
+        }
+      }
+      if (!toDesktop) return;
+      // The host's center hears desktop reach only.
+      const wire = { ...notice, reach: "desktop" as const };
+      // A protocol 2 to 4 host knows only the bare toast: one line, no actions.
+      await callRpc(
+        protocolVersion >= 5
+          ? remote.notify(wire)
+          : remote.showToast(legacyToastFor(wire)),
+        parseVoidResult,
+      );
+    },
+    async clearNotice(key: string) {
+      assertConnected();
+      const parsed = parseNoticeKey(key);
+      local.clear(parsed);
+      state.noticeActions.delete(parsed);
+      if (!state.desktopNoticeKeys.delete(parsed)) return;
+      // A bare-toast host has no notice to resolve; its toast already faded.
+      if (protocolVersion >= 5)
+        await callRpc(remote.clearNotice(parsed), parseVoidResult);
+    },
+    onNoticeAction(handler: AppNoticeActionHandler) {
+      assertConnected();
+      if (state.noticeAction !== undefined)
+        throw new AppError("The App already owns its notice actions", {
+          code: "INVALID_ARGUMENT",
+          retryable: false,
+        });
+      state.noticeAction = handler;
+      let released = false;
+      return () => {
+        if (released) return;
+        released = true;
+        if (state.noticeAction === handler) state.noticeAction = undefined;
+      };
     },
   });
 }

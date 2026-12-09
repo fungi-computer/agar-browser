@@ -4,6 +4,7 @@ import { act, createElement, StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { afterEach, expect, it, vi } from "vitest";
 import { createCapabilityRegistry } from "@fungi.computer/agar";
+import { createNoticeCenter } from "@fungi.computer/agar/notices";
 import { connectAppHost, type AppHost } from "@fungi.computer/agar/host";
 import type {
   AppReadyMessage,
@@ -61,6 +62,7 @@ function fixture() {
     commands: { register: unused },
     context,
     lifecycle,
+    notices: createNoticeCenter(),
     theme,
     dispose,
     identity: { appId: "app", releaseId: "release", surfaceId: "surface" },
@@ -75,7 +77,9 @@ function fixture() {
       openTeamBilling: unused,
       openDesktopSettings: unused,
       reportAgentSessionSelection: unused,
-      showToast: unused,
+      notify: unused,
+      clearNotice: unused,
+      onNoticeAction: unused,
     },
     window: { onBeforeClose: unused, navigation: inertHostNavigation },
   };
@@ -144,7 +148,8 @@ function embedded(referrer = "https://host.example/team") {
         openNavigation: () => Promise.resolve(),
         reportFocus: () => Promise.resolve(),
         reportAgentSessionSelection: () => Promise.resolve(),
-        showToast: () => Promise.resolve(),
+        notify: () => Promise.resolve(),
+        clearNotice: () => Promise.resolve(),
         registerCommands: () =>
           Promise.resolve({
             update: () => undefined,
