@@ -1,6 +1,6 @@
 {
   "name": "@fungi.computer/agar-browser",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "author": "Levi <levi@technomancy.dev>",
   "description": "Authenticated App browser connections and React page mounting",
   "type": "module",
@@ -31,11 +31,11 @@
     "prepack": "node scripts/prepare-package.mjs"
   },
   "dependencies": {
-    "@fungi.computer/agar": "0.38.2",
+    "@fungi.computer/agar": "0.38.3",
     "@fungi.computer/capnweb": "0.12.0-fungi.0",
     "@fungi.computer/cairn": "0.1.1",
     "@fungi.computer/whistle": "0.4.0",
-    "@fungi.computer/stipe": "0.1.1",
+    "@fungi.computer/stipe": "0.1.2",
     "effect": "4.0.2",
     "@opentui/keymap": "0.5.10"
   },
