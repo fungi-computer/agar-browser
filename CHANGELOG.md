@@ -1,5 +1,17 @@
 # @fungi.computer/agar-browser
 
+## 0.3.3
+
+### Patch Changes
+
+- Changes since 0.3.2:
+
+  - fix(grove): satisfy the dead-code, docs and suppression checks
+  - fix(grove): show why a conversation or list is not loading
+
+- Updated dependencies
+  - @fungi.computer/agar@0.40.2
+
 ## 0.3.2
 
 ### Patch Changes

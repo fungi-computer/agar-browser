@@ -43,6 +43,7 @@ renders that failure visibly.
 type AppMountOptions = Readonly<{
   name: string;
   queryClient?: QueryClient;
+  drawsHostFailure?: boolean;
 }>;
 ```
 

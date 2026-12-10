@@ -28,6 +28,11 @@ export type AppMountOptions = Readonly<{
   name: string;
   /** The caller owns the cache and its query policy. */
   queryClient?: QueryClient;
+  /**
+   * The App draws a failed host connection (`not-hosted`) itself, naming its
+   * cause and offering Retry, so Agar's generic line is not drawn as well.
+   */
+  drawsHostFailure?: boolean;
 }>;
 
 /** Own this page's React root, authenticated App connection and host theme. */
@@ -46,7 +51,11 @@ export function mountApp(
   let releaseLifecycle: Disposer | undefined;
   let themed = false;
   const publish = (state: AppMountState) => {
-    const view = createElement(AppView, { state, render });
+    const view = createElement(AppView, {
+      state,
+      render,
+      showHostFailure: options.drawsHostFailure !== true,
+    });
     root.render(
       options.queryClient
         ? createElement(
@@ -153,9 +162,11 @@ export function mountApp(
 function AppView({
   state,
   render,
+  showHostFailure,
 }: {
   state: AppMountState;
   render: (state: AppMountState) => ReactNode;
+  showHostFailure: boolean;
 }): ReactNode {
   useLayoutEffect(() => {
     performance.mark("fungi.app-open.react-initial-commit");
@@ -166,7 +177,7 @@ function AppView({
   return createElement(
     Fragment,
     null,
-    state.status === "not-hosted"
+    state.status === "not-hosted" && showHostFailure
       ? createElement(
           "p",
           { role: "alert" },

@@ -256,6 +256,23 @@ it("shows a typed not-hosted failure when an embedded parent never answers", asy
     expect.objectContaining({ code: "DISCONNECTED" }),
   );
 });
+it("leaves the failed connection to an App that draws its own cause and Retry", async () => {
+  vi.useFakeTimers();
+  embedded("");
+  vi.spyOn(console, "error").mockImplementation(() => undefined);
+  const page = mount({ name: "Test", drawsHostFailure: true });
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(10_000);
+  });
+  expect(page.states.at(-1)).toMatchObject({
+    status: "not-hosted",
+    error: {
+      code: "DISCONNECTED",
+      message: "The app host did not answer within 10 seconds",
+    },
+  });
+  expect(page.element.querySelector('[role="alert"]')).toBeNull();
+});
 it.each(["other-window", "opaque-parent"])(
   "refuses %s instead of accepting it as the discovered host",
   async (sender) => {

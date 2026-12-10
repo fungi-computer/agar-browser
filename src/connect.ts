@@ -30,6 +30,9 @@ export type ConnectAppOptions = {
 
 let liveConnection = false;
 
+/** How long the page waits for its host to answer the handshake. */
+const hostAnswerDeadlineMs = 10_000;
+
 /** Owns the pending handshake and its one-way transition into a live epoch. */
 class PendingAppConnection {
   readonly #appWindow: typeof globalThis & Window;
@@ -95,8 +98,8 @@ class PendingAppConnection {
       // Retry only the handshake, never an admitted App operation.
       this.#readyRetry = setInterval(notify, 200);
       this.#deadline = setTimeout(() => {
-        finish(disconnected());
-      }, 10_000);
+        finish(hostSilent(hostAnswerDeadlineMs));
+      }, hostAnswerDeadlineMs);
       notify();
     });
   }
@@ -213,6 +216,14 @@ function connectionError(cause: unknown): AppError {
         code: "PROTOCOL",
         retryable: false,
       });
+}
+
+function hostSilent(ms: number): AppError {
+  const seconds = Math.round(ms / 1000);
+  return new AppError(
+    `The app host did not answer within ${String(seconds)} seconds`,
+    { code: "DISCONNECTED", retryable: true },
+  );
 }
 
 function disconnected(): AppError {
