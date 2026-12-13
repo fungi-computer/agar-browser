@@ -1,5 +1,14 @@
 # @fungi.computer/agar-browser
 
+## 0.3.13
+
+### Patch Changes
+
+- Updated dependencies
+- Updated dependencies
+  - @fungi.computer/agar@0.43.0
+  - @fungi.computer/whistle@0.4.1
+
 ## 0.3.12
 
 ### Patch Changes
