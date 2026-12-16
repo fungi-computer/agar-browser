@@ -1033,13 +1033,13 @@ describe("audio in the Media contract", () => {
       settings: {
         model: "elevenlabs/eleven-v3",
         prompt: " Let the story begin. ",
-        voiceId: "JBFqnCBsd6RMkjVDRZzb",
+        voice: "JBFqnCBsd6RMkjVDRZzb",
       },
     });
     expect(parsed.settings).toEqual({
       model: "elevenlabs/eleven-v3",
       prompt: "Let the story begin.",
-      voiceId: "JBFqnCBsd6RMkjVDRZzb",
+      voice: "JBFqnCBsd6RMkjVDRZzb",
     });
   });
 });
