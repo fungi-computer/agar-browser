@@ -27,7 +27,12 @@ import type { WhistleJsonValue } from "@fungi.computer/whistle";
 
 import { connectApp } from "./connect.js";
 import { AppError } from "@fungi.computer/agar/errors";
-import { connectAppHost, type AppHost } from "@fungi.computer/agar/host";
+import {
+  connectAppHost,
+  type AppHost,
+  type AppHostHandlers,
+} from "@fungi.computer/agar/host";
+import { createAppSurfaceCommandHost } from "@fungi.computer/nacre/command-host";
 import { createReservedChordState } from "./internal/browser-bridge.js";
 import { createCapabilityDirectory } from "./internal/capabilities.js";
 import { disposeRpcValue } from "@fungi.computer/agar/host-contract";
@@ -1878,4 +1883,155 @@ it("LAW: an App's status items reach its window decoded and bounded, and actions
   } finally {
     restoreWindow(originalWindow);
   }
+});
+
+const declaredCommands = [
+  {
+    id: "new-draft",
+    title: "New Draft",
+    category: "File",
+    projections: { palette: { order: 0 } },
+  },
+  {
+    id: "save",
+    title: "Save",
+    category: "File",
+    projections: {
+      bindings: { values: ["mod+s"], order: 1 },
+      palette: { order: 1 },
+    },
+  },
+] satisfies readonly AppCommand[];
+const undeclaredCommand = {
+  id: "go-to-file",
+  title: "Go to File",
+  category: "File",
+  projections: {
+    bindings: { values: ["mod+p"], order: 2 },
+    palette: { order: 2 },
+  },
+} satisfies AppCommand;
+
+/** One App connected to the shell's real command host, which can refuse. */
+async function withShellCommands(
+  run: (shell: {
+    readonly root: Awaited<ReturnType<typeof connectApp>>;
+    readonly mounted: AppHost;
+    readonly palette: () => readonly string[];
+    readonly reports: () => readonly string[];
+  }) => Promise<void>,
+  register: (
+    real: AppHostHandlers["registerCommands"],
+    close: () => void,
+  ) => AppHostHandlers["registerCommands"] = (real) => real,
+): Promise<void> {
+  const host = new IframeWindow("https://host.example");
+  const app = new IframeWindow("https://app.example");
+  app.parent = host;
+  app.peer = host;
+  host.peer = app;
+  const originalWindow = replaceWindow(app);
+  const consoleError = vi
+    .spyOn(console, "error")
+    .mockImplementation(() => undefined);
+  const commandHost = createAppSurfaceCommandHost();
+  const mount = commandHost.mount("installation:inkcap", declaredCommands);
+  let mounted: AppHost | undefined;
+  let root: Awaited<ReturnType<typeof connectApp>> | undefined;
+  try {
+    const hostPromise = connectAppHost({
+      appWindow: asBrowserWindow(app),
+      expectedAppOrigin: app.origin,
+      handlers: {
+        ...mountedHandlers(),
+        registerCommands: register(mount.handlers.registerCommands, () =>
+          mounted?.dispose(),
+        ),
+      },
+      hostWindow: asBrowserWindow(host),
+      launch: mountedLaunch(),
+    });
+    root = await connectApp({ host: "parent" });
+    mounted = await hostPromise;
+    await run({
+      root,
+      mounted,
+      palette: () =>
+        commandHost.snapshot().palette.map((row) => row.command.id),
+      reports: () => consoleError.mock.calls.map(([entry]) => String(entry)),
+    });
+  } finally {
+    root?.dispose();
+    mounted?.dispose();
+    commandHost.dispose();
+    consoleError.mockRestore();
+    restoreWindow(originalWindow);
+  }
+}
+
+it("LAW: the shell refuses one undeclared command, names it, and keeps the others", async () => {
+  await withShellCommands(async ({ root, palette, reports }) => {
+    const [newDraft, save] = declaredCommands;
+    const results = await Promise.allSettled(
+      [newDraft, undeclaredCommand, save].map((command) =>
+        root.commands.register(command, () => undefined),
+      ),
+    );
+    expect(results).toMatchObject([
+      { status: "fulfilled" },
+      { status: "rejected", reason: { code: "COMMAND_NOT_DECLARED" } },
+      { status: "fulfilled" },
+    ]);
+    expect(palette()).toEqual(["new-draft", "save"]);
+    expect(reports()).toEqual([
+      JSON.stringify({
+        source: "agar",
+        operation: "host.command-sync",
+        failureKind: "Error",
+        code: "COMMAND_NOT_DECLARED",
+        subject: "app/go-to-file",
+      }),
+    ]);
+  });
+});
+
+it("LAW: closing an App while a command registers reports no failure", async () => {
+  await withShellCommands(
+    async ({ root, palette, reports }) => {
+      await expect(
+        root.commands.register(declaredCommands[0], () => undefined),
+      ).rejects.toBeInstanceOf(AppError);
+      await new Promise<void>((resolve) => setTimeout(resolve, 0));
+      expect(palette()).toEqual([]);
+      expect(reports()).toEqual([]);
+    },
+    (real, close) => async (input) => {
+      const contribution = await real(input);
+      close();
+      return contribution;
+    },
+  );
+});
+
+it("LAW: a command failure other than the close itself is still reported after closing", async () => {
+  await withShellCommands(
+    async ({ root, reports }) => {
+      await expect(
+        root.commands.register(declaredCommands[0], () => undefined),
+      ).rejects.toBeInstanceOf(AppError);
+      await new Promise<void>((resolve) => setTimeout(resolve, 0));
+      expect(reports()).toEqual([
+        JSON.stringify({
+          source: "agar",
+          operation: "host.command-sync",
+          failureKind: "Error",
+          subject: "app/new-draft",
+        }),
+      ]);
+    },
+    (_real, close) => () => {
+      close();
+      return Promise.reject(new Error("registry broke"));
+    },
+  );
 });

@@ -1,5 +1,16 @@
 # @fungi.computer/agar-browser
 
+## 0.3.28
+
+### Patch Changes
+
+- Changes since 0.3.27:
+
+  - fix(agar): name the code and command in a refused command sync
+
+- Updated dependencies
+  - @fungi.computer/agar@0.45.1
+
 ## 0.3.27
 
 ### Patch Changes
