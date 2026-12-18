@@ -16,6 +16,7 @@ import {
 import type { AppContext, AppLifecycle } from "@fungi.computer/agar";
 import type { AppRoot } from "@fungi.computer/agar";
 import type {
+  AppBrowserActionOutcome,
   AppNoticeActionHandler,
   AppStatusAction,
   AppStatusActionHandler,
@@ -74,6 +75,7 @@ import {
   unwrapRpcResult,
 } from "@fungi.computer/agar/host-contract";
 import {
+  APP_ACTIVATION_TYPE,
   parseBrowserAction,
   parseBrowserActionOutcomeResult,
   parseBootstrapResult,
@@ -563,18 +565,6 @@ function createRootRuntime(
         retryable: true,
       });
   };
-  const commands = createAppCommands(
-    options.remote,
-    assertConnected,
-    () => {
-      dispose({
-        code: "DISCONNECTED",
-        message: "The app host rejected a terminal command operation",
-        retryable: true,
-      });
-    },
-    options.state.bindings,
-  );
   const notices = createNoticeCenter();
   const localNotices = notices.source({ id: "app", label: "" }, (action) => {
     options.state.noticeAction?.(action);
@@ -586,6 +576,21 @@ function createRootRuntime(
     options.options.protocolVersion,
     notices,
     localNotices,
+    options.options.window,
+  );
+  const commands = createAppCommands(
+    options.remote,
+    assertConnected,
+    () => {
+      dispose({
+        code: "DISCONNECTED",
+        message: "The app host rejected a terminal command operation",
+        retryable: true,
+      });
+    },
+    options.state.bindings,
+    // A key press the App consumed but could not run is said, not dropped.
+    (notice) => ui.notify(notice),
   );
   const appWindow = createAppWindow(
     options.state,
@@ -727,6 +732,34 @@ function createAppWindow(
   });
 }
 
+/** The frame writes by itself, so the browser refuses a press made elsewhere. */
+async function copyText(
+  appWindow: Window,
+  text: string,
+): Promise<AppBrowserActionOutcome> {
+  try {
+    await appWindow.navigator.clipboard.writeText(text);
+    return { kind: "copied" };
+  } catch (cause) {
+    return {
+      kind: "refused",
+      reason:
+        cause instanceof DOMException && cause.name === "NotAllowedError"
+          ? "no-user-gesture"
+          : "unavailable",
+    };
+  }
+}
+
+/**
+ * Let the browser tell the host whether this frame has a live press. Chromium
+ * attaches it; other browsers ignore the option and the host decides.
+ */
+function sendActivation(appWindow: Window, request: number): void {
+  const options = { targetOrigin: "*", includeUserActivation: true };
+  appWindow.parent.postMessage({ type: APP_ACTIVATION_TYPE, request }, options);
+}
+
 function createRootUi(
   remote: RpcStub<AppHostRpc>,
   assertConnected: () => void,
@@ -734,7 +767,10 @@ function createRootUi(
   protocolVersion: AppProtocolVersion,
   notices: NoticeCenter,
   local: NoticeSource,
+  appWindow: Window,
 ): HostUi {
+  /** Numbers each save, so its activation message cannot serve another. */
+  let saves = 0;
   return Object.freeze({
     async requestComputerChoice() {
       assertConnected();
@@ -746,8 +782,13 @@ function createRootUi(
       assertConnected();
       const parsed = parseBrowserAction(input);
       if (parsed.kind === "refused") return parsed;
+      // Nothing may be awaited before this: the write needs the press itself.
+      if (parsed.kind === "copyText")
+        return await copyText(appWindow, parsed.text);
+      saves += 1;
+      sendActivation(appWindow, saves);
       return await callRpc(
-        remote.requestBrowserAction(parsed),
+        remote.requestBrowserAction(parsed, saves),
         parseBrowserActionOutcomeResult,
       );
     },

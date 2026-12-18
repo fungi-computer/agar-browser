@@ -1,5 +1,23 @@
 # @fungi.computer/agar-browser
 
+## 0.3.29
+
+### Patch Changes
+
+- Changes since 0.3.28:
+
+  - fix(agar-browser): export the key failure reporter type createAppCommands
+    takes
+  - fix(agar-browser): report or recheck a key press held for registration
+  - fix(agar-browser): keep a command's key bound while its replacement
+    registers
+  - fix(agar-browser): read a command's availability when its key is pressed
+  - fix(agar): an App copies in its own frame and proves the press behind a save
+  - fix(oyster): share package staging and preserve setup failures
+
+- Updated dependencies
+  - @fungi.computer/agar@0.45.2
+
 ## 0.3.28
 
 ### Patch Changes

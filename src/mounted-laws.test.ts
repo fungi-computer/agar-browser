@@ -1067,7 +1067,7 @@ async function unexpectedBreakTerminal(): Promise<void> {
   }
 }
 
-it("carries browser copy text, typed refusal and session disposal across the existing bridge", async () => {
+it("copies in the App's own frame, in the press's own turn, and never through the host", async () => {
   const requests: unknown[] = [];
   const mounted = await prepareMount(
     false,
@@ -1075,30 +1075,35 @@ it("carries browser copy text, typed refusal and session disposal across the exi
     undefined,
     undefined,
     [],
-    (request) => {
-      requests.push(request);
+    (file) => {
+      requests.push(file);
       return Promise.resolve({ kind: "refused", reason: "no-user-gesture" });
     },
   );
+  const writeText = vi.fn(() => Promise.resolve());
+  Object.defineProperty(mounted.app, "navigator", {
+    configurable: true,
+    value: { clipboard: { writeText } },
+  });
   try {
-    const root = mounted.mount.root;
+    const { ui } = mounted.mount.root;
+    const copied = ui.requestBrowserAction({
+      kind: "copyText",
+      text: "Pond 🌿",
+    });
+    // In the same turn as the press, or the browser would refuse it.
+    expect(writeText).toHaveBeenCalledWith("Pond 🌿");
+    await expect(copied).resolves.toEqual({ kind: "copied" });
+    writeText.mockRejectedValueOnce(new DOMException("no", "NotAllowedError"));
     await expect(
-      root.ui.requestBrowserAction({
-        kind: "copyText",
-        text: "Pond 🌿",
-      }),
+      ui.requestBrowserAction({ kind: "copyText", text: "Pond" }),
     ).resolves.toEqual({ kind: "refused", reason: "no-user-gesture" });
-    expect(requests).toEqual([
-      {
-        kind: "copyText",
-        text: "Pond 🌿",
-      },
-    ]);
-    root.dispose();
+    expect(requests).toEqual([]);
+    mounted.mount.root.dispose();
     await expect(
-      root.ui.requestBrowserAction({ kind: "copyText", text: "Pond" }),
+      ui.requestBrowserAction({ kind: "copyText", text: "Pond" }),
     ).rejects.toMatchObject({ code: "DISCONNECTED" });
-    expect(requests).toHaveLength(1);
+    expect(writeText).toHaveBeenCalledTimes(2);
   } finally {
     mounted.mount.root.dispose();
     mounted.mount.host.dispose();

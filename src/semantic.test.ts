@@ -22,6 +22,7 @@ import { WhistleActionError } from "@fungi.computer/whistle";
 
 import type { CapabilityContract } from "@fungi.computer/agar";
 import type { AppCommand } from "@fungi.computer/agar";
+import type { NoticeInput } from "@fungi.computer/agar";
 import type { AppNavigationState } from "@fungi.computer/agar";
 import type { WhistleJsonValue } from "@fungi.computer/whistle";
 
@@ -1159,6 +1160,307 @@ it("LAW: mounted command namespace enforces cap, duplicates, cancellation, and r
     restoreWindow(originalWindow);
   }
 });
+
+it("LAW: a command key reads availability when pressed, not the registered snapshot", async () => {
+  const host = new IframeWindow("https://host.example");
+  const app = new IframeWindow("https://app.example");
+  app.parent = host;
+  app.peer = host;
+  host.peer = app;
+  const originalWindow = replaceWindow(app);
+  const handler = vi.fn(() => undefined);
+  const hostPromise = connectAppHost({
+    appWindow: asBrowserWindow(app),
+    expectedAppOrigin: app.origin,
+    handlers: mountedHandlers(),
+    hostWindow: asBrowserWindow(host),
+    launch: mountedLaunch(),
+  });
+  const root = await connectApp({ host: "parent" });
+  const mounted = await hostPromise;
+  try {
+    // Registered while clean; the edit that makes Save available lands
+    // before the App republishes its catalog.
+    let dirty = false;
+    await root.commands.register(
+      {
+        availability: { status: "unavailable", reason: "Nothing to save." },
+        category: "editor",
+        id: "save",
+        title: "Save",
+        projections: { bindings: { values: ["ctrl+s"] } },
+      },
+      handler,
+      () =>
+        dirty
+          ? { status: "available" }
+          : { status: "unavailable", reason: "Nothing to save." },
+    );
+    const press = () => {
+      const event = new KeyboardEvent("keydown", {
+        bubbles: true,
+        cancelable: true,
+        ctrlKey: true,
+        key: "s",
+      });
+      document.documentElement.dispatchEvent(event);
+      return event;
+    };
+    // Unavailable now: the chord stays the App's, so the browser's Save Page
+    // does not run, and the command does not.
+    expect(press().defaultPrevented).toBe(true);
+    await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    expect(handler).not.toHaveBeenCalled();
+    dirty = true;
+    expect(press().defaultPrevented).toBe(true);
+    await vi.waitFor(() => {
+      expect(handler).toHaveBeenCalledOnce();
+    });
+  } finally {
+    disposePair(root, mounted);
+    restoreWindow(originalWindow);
+  }
+});
+
+it("LAW: a command key pressed while its command re-registers runs once the host accepts it", async () => {
+  const host = new IframeWindow("https://host.example");
+  const app = new IframeWindow("https://app.example");
+  app.parent = host;
+  app.peer = host;
+  host.peer = app;
+  const originalWindow = replaceWindow(app);
+  const first = vi.fn(() => undefined);
+  const second = vi.fn(() => undefined);
+  const hostPromise = connectAppHost({
+    appWindow: asBrowserWindow(app),
+    expectedAppOrigin: app.origin,
+    handlers: mountedHandlers(),
+    hostWindow: asBrowserWindow(host),
+    launch: mountedLaunch(),
+  });
+  const root = await connectApp({ host: "parent" });
+  const mounted = await hostPromise;
+  try {
+    const save = {
+      category: "editor",
+      id: "save",
+      title: "Save",
+      projections: { bindings: { values: ["ctrl+s"] } },
+    };
+    const release = await root.commands.register(save, first, () => ({
+      status: "available",
+    }));
+    // An App republishes its catalog as its state changes: the old command
+    // goes and its replacement registers over the host round trip. A key
+    // pressed in between is the replacement's, not the browser's.
+    release();
+    const replaced = root.commands.register(save, second, () => ({
+      status: "available",
+    }));
+    const event = new KeyboardEvent("keydown", {
+      bubbles: true,
+      cancelable: true,
+      ctrlKey: true,
+      key: "s",
+    });
+    document.documentElement.dispatchEvent(event);
+    expect(event.defaultPrevented).toBe(true);
+    await replaced;
+    await vi.waitFor(() => {
+      expect(second).toHaveBeenCalledOnce();
+    });
+    expect(first).not.toHaveBeenCalled();
+  } finally {
+    disposePair(root, mounted);
+    restoreWindow(originalWindow);
+  }
+});
+
+/** A connected App and host pair for the key laws, with host handlers to override. */
+async function keyPair(
+  handlers: Partial<Parameters<typeof connectAppHost>[0]["handlers"]> = {},
+) {
+  const host = new IframeWindow("https://host.example");
+  const app = new IframeWindow("https://app.example");
+  app.parent = host;
+  app.peer = host;
+  host.peer = app;
+  const originalWindow = replaceWindow(app);
+  const hostPromise = connectAppHost({
+    appWindow: asBrowserWindow(app),
+    expectedAppOrigin: app.origin,
+    handlers: { ...mountedHandlers(), ...handlers },
+    hostWindow: asBrowserWindow(host),
+    launch: mountedLaunch(),
+  });
+  const root = await connectApp({ host: "parent" });
+  const mounted = await hostPromise;
+  return {
+    root,
+    close() {
+      disposePair(root, mounted);
+      restoreWindow(originalWindow);
+    },
+  };
+}
+
+const saveKey = {
+  category: "editor",
+  id: "save",
+  title: "Save",
+  projections: { bindings: { values: ["ctrl+s"] } },
+};
+
+function pressCtrlS(): KeyboardEvent {
+  const event = new KeyboardEvent("keydown", {
+    bubbles: true,
+    cancelable: true,
+    ctrlKey: true,
+    key: "s",
+  });
+  document.documentElement.dispatchEvent(event);
+  return event;
+}
+
+it("LAW: two key presses while a command registers run once each, in press order", async () => {
+  const pair = await keyPair();
+  try {
+    const runs: number[] = [];
+    let next = 0;
+    const registering = pair.root.commands.register(
+      saveKey,
+      () => {
+        runs.push(next++);
+        return undefined;
+      },
+      () => ({ status: "available" }),
+    );
+    expect(pressCtrlS().defaultPrevented).toBe(true);
+    expect(pressCtrlS().defaultPrevented).toBe(true);
+    await registering;
+    await vi.waitFor(() => {
+      expect(runs).toEqual([0, 1]);
+    });
+  } finally {
+    pair.close();
+  }
+});
+
+it("LAW: a key press whose command fails to register is reported, not dropped", async () => {
+  const notify = vi.fn<(notice: NoticeInput) => Promise<undefined>>(() =>
+    Promise.resolve(undefined),
+  );
+  const pair = await keyPair({
+    notify,
+    registerCommands: () =>
+      Promise.reject(
+        new AppError("The host has no room for commands", {
+          code: "HOST_FAILURE",
+          retryable: false,
+        }),
+      ),
+  });
+  try {
+    const handler = vi.fn(() => undefined);
+    const registering = pair.root.commands.register(saveKey, handler, () => ({
+      status: "available",
+    }));
+    // The press is consumed, so the browser's own Save Page did not run.
+    expect(pressCtrlS().defaultPrevented).toBe(true);
+    await expect(registering).rejects.toThrow();
+    await vi.waitFor(() => {
+      expect(notify).toHaveBeenCalledOnce();
+    });
+    expect(notify.mock.calls[0]?.[0]).toMatchObject({
+      tone: "error",
+      title: "Save did not run",
+    });
+    expect(handler).not.toHaveBeenCalled();
+  } finally {
+    pair.close();
+  }
+});
+
+it("LAW: a key press is not run when its command is unavailable once registered", async () => {
+  const pair = await keyPair();
+  try {
+    let available = true;
+    const handler = vi.fn(() => undefined);
+    const registering = pair.root.commands.register(saveKey, handler, () =>
+      available
+        ? { status: "available" }
+        : { status: "unavailable", reason: "Nothing to save." },
+    );
+    expect(pressCtrlS().defaultPrevented).toBe(true);
+    available = false;
+    await registering;
+    await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    expect(handler).not.toHaveBeenCalled();
+  } finally {
+    pair.close();
+  }
+});
+
+it.each([
+  { platform: "Linux x86_64", mod: "ctrlKey", other: "metaKey" },
+  { platform: "MacIntel", mod: "metaKey", other: "ctrlKey" },
+] as const)(
+  "LAW: mod+s saves with $mod on $platform, and $other leaves the key alone",
+  async ({ platform, mod, other }) => {
+    const platformGetter = vi
+      .spyOn(navigator, "platform", "get")
+      .mockReturnValue(platform);
+    const host = new IframeWindow("https://host.example");
+    const app = new IframeWindow("https://app.example");
+    app.parent = host;
+    app.peer = host;
+    host.peer = app;
+    const originalWindow = replaceWindow(app);
+    const handler = vi.fn(() => undefined);
+    const hostPromise = connectAppHost({
+      appWindow: asBrowserWindow(app),
+      expectedAppOrigin: app.origin,
+      handlers: mountedHandlers(),
+      hostWindow: asBrowserWindow(host),
+      launch: mountedLaunch(),
+    });
+    const root = await connectApp({ host: "parent" });
+    const mounted = await hostPromise;
+    try {
+      await root.commands.register(
+        {
+          category: "editor",
+          id: "save",
+          title: "Save",
+          projections: { bindings: { values: ["mod+s"] } },
+        },
+        handler,
+        () => ({ status: "available" }),
+      );
+      const press = (modifier: "ctrlKey" | "metaKey") => {
+        const event = new KeyboardEvent("keydown", {
+          bubbles: true,
+          cancelable: true,
+          [modifier]: true,
+          key: "s",
+        });
+        document.documentElement.dispatchEvent(event);
+        return event;
+      };
+      expect(press(other).defaultPrevented).toBe(false);
+      await new Promise<void>((resolve) => setTimeout(resolve, 0));
+      expect(handler).not.toHaveBeenCalled();
+      expect(press(mod).defaultPrevented).toBe(true);
+      await vi.waitFor(() => {
+        expect(handler).toHaveBeenCalledOnce();
+      });
+    } finally {
+      disposePair(root, mounted);
+      restoreWindow(originalWindow);
+      platformGetter.mockRestore();
+    }
+  },
+);
 
 it.each(["unregister", "dispose"] as const)(
   "LAW: %s cancels a running local key command and refuses its queued successor",
