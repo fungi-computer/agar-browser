@@ -1,5 +1,12 @@
 # @fungi.computer/agar-browser
 
+## 0.3.36
+
+### Patch Changes
+
+- Updated dependencies
+  - @fungi.computer/agar@0.45.9
+
 ## 0.3.35
 
 ### Patch Changes
