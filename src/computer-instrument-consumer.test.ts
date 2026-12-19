@@ -203,15 +203,21 @@ it("leaves a bare unavailable 503 as an unexplained retryable host failure", asy
   expect(refused.detail).toBeUndefined();
 });
 
-it("shows a Computer's stated sentence only in Computer chrome", async () => {
+it("carries a Computer's stated sentence across to App copy; a surface renders it once", async () => {
   const refused = await readComputerFailure(
     Response.json(
       { error: "boot_failed", reason: "The machine ran out of disk." },
       { status: 503 },
     ),
   );
-  expect(describeComputerRefusal(refused).message).toContain("ran out of disk");
-  expect(describeAppError(refused).message).not.toContain("ran out of disk");
+  // The sentence crosses: Computer chrome and App copy both word the real
+  // cause. Each surface renders one of them, so the person reads it once.
+  expect(describeComputerRefusal(refused).message).toBe(
+    "Your Computer didn't start: The machine ran out of disk.",
+  );
+  expect(describeAppError(refused).message).toBe(
+    describeComputerRefusal(refused).message,
+  );
 });
 
 it("bounds a stated reason and leaves a code it does not know to the App failure reader", async () => {

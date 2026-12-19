@@ -1,6 +1,7 @@
 import {
-  AppFailureCodec,
   appErrorData,
+  appFailureFromData,
+  appFailureToError,
   type AppFailureWire,
 } from "@fungi.computer/agar/failure";
 import {
@@ -154,15 +155,14 @@ class AppClientTarget extends RpcTarget implements AppClientRpc {
   disconnect(error?: AppFailureWire) {
     try {
       if (this.#disposed) throw disconnected();
-      const cause =
-        error === undefined ? undefined : AppFailureCodec.fromData(error);
+      const cause = error === undefined ? undefined : appFailureFromData(error);
       // Record the acknowledged close before the transport can break, while
       // leaving the port alive long enough to send the acknowledgement.
       this.#state.hostClosing = true;
       if (cause)
         reportCatchFailure(
           "app-session.rpc-disconnect",
-          AppFailureCodec.toAppError(cause),
+          appFailureToError(cause),
         );
       // The RPC result is the graceful-disconnect acknowledgement. Closing the
       // port on a later turn lets Cap'n Web send that acknowledgement first.

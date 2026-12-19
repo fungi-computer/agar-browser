@@ -1,5 +1,16 @@
 # @fungi.computer/agar-browser
 
+## 0.3.38
+
+### Patch Changes
+
+- Changes since 0.3.37:
+
+  - perf(agar): keep the http failure status table out of page first views
+
+- Updated dependencies
+  - @fungi.computer/agar@0.45.11
+
 ## 0.3.37
 
 ### Patch Changes
