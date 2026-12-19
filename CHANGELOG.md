@@ -1,5 +1,17 @@
 # @fungi.computer/agar-browser
 
+## 0.3.34
+
+### Patch Changes
+
+- Changes since 0.3.33:
+
+  - fix(trellis): keep Retry working after permissions are approved
+  - fix(agar): word an app failure's real cause on the page
+
+- Updated dependencies
+  - @fungi.computer/agar@0.45.7
+
 ## 0.3.33
 
 ### Patch Changes

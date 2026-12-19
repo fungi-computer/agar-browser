@@ -225,7 +225,9 @@ it("bounds a stated reason and leaves a code it does not know to the App failure
   const other = await readComputerFailure(
     Response.json({ error: "something_new" }, { status: 503 }),
   );
-  expect(other).toMatchObject({ code: "HOST_FAILURE", retryable: true });
+  // A body that states no cause is our bug: internal, with a reported ref.
+  expect(other).toMatchObject({ reason: "internal", retryable: false });
+  expect(other.ref).toMatch(/^[a-f0-9-]{36}$/u);
   expect(other.detail).toBeUndefined();
 });
 
