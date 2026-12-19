@@ -1,5 +1,4 @@
 import * as z from "zod";
-import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import { QueryObserver } from "@tanstack/react-query";
 import {
@@ -212,7 +211,10 @@ it.each([2, 3, 4, 5] as const)(
       epoch: connection.message.epoch,
       protocolVersion: protocolVersion === 2 ? 3 : 2,
     });
-    expect(mismatch).toMatchObject({ ok: false, error: { code: "PROTOCOL" } });
+    expect(mismatch).toMatchObject({
+      ok: false,
+      error: { reason: "protocol", retryable: false },
+    });
     const bootstrap = await peer.connect({
       epoch: connection.message.epoch,
       protocolVersion,
@@ -1285,7 +1287,7 @@ it.each(["disconnect", "dispose"] as const)(
   },
 );
 
-it("reports a live transport failure once with its original cause", async () => {
+it("reports a live transport failure once with safe cause facts", async () => {
   const { mount, restore, breakTransport } = await prepareMount(true);
   const errors = vi.spyOn(console, "error");
   try {
@@ -1293,14 +1295,14 @@ it("reports a live transport failure once with its original cause", async () => 
     await eventually(() => mount.root.lifecycle.get() === "disposed");
     await new Promise<void>((resolve) => setTimeout(resolve, 0));
     expect(errors).toHaveBeenCalledTimes(1);
-    const failure: unknown = errors.mock.calls[0]?.[1];
-    expect(Redacted.isRedacted(failure)).toBe(true);
-    if (!Redacted.isRedacted(failure))
-      throw new Error("Expected a retained failure");
-    expect(Redacted.value(failure)).toMatchObject({
+    const failure: unknown = JSON.parse(String(errors.mock.calls[0]?.[0]));
+    expect(failure).toMatchObject({
       code: "DISCONNECTED",
-      cause: { message: "Peer closed MessagePort connection." },
+      cause: { name: "AppError", cause: { kind: "error", name: "Error" } },
     });
+    expect(JSON.stringify(errors.mock.calls)).not.toContain(
+      "Peer closed MessagePort connection.",
+    );
   } finally {
     mount.root.dispose();
     mount.host.dispose();
@@ -1372,13 +1374,14 @@ it("retains the host's explicit failure once through the close acknowledgement",
     await eventually(() => mount.root.lifecycle.get() === "disposed");
     await new Promise<void>((resolve) => setTimeout(resolve, 0));
     expect(errors).toHaveBeenCalledTimes(1);
-    const failure: unknown = errors.mock.calls[0]?.[1];
-    if (!Redacted.isRedacted(failure))
-      throw new Error("Expected a retained failure");
-    expect(Redacted.value(failure)).toMatchObject({
+    const failure: unknown = JSON.parse(String(errors.mock.calls[0]?.[0]));
+    expect(failure).toMatchObject({
       code: "IDENTITY",
-      message: "The Team session expired",
+      cause: { kind: "error", name: "AppError" },
     });
+    expect(JSON.stringify(errors.mock.calls)).not.toContain(
+      "The Team session expired",
+    );
   } finally {
     mount.root.dispose();
     mount.host.dispose();
@@ -1542,7 +1545,7 @@ describe("notices across protocol versions", () => {
     try {
       expect(await peer.showToast({ message: "Saved" })).toMatchObject({
         ok: false,
-        error: { code: "PROTOCOL" },
+        error: { reason: "protocol", retryable: false },
       });
       expect(notices).toEqual([]);
     } finally {

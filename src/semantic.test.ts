@@ -2285,10 +2285,15 @@ it("LAW: the shell refuses one undeclared command, names it, and keeps the other
       { status: "fulfilled" },
     ]);
     expect(palette()).toEqual(["new-draft", "save"]);
-    expect(reports()).toEqual([
-      JSON.stringify({
+    expect(
+      reports().map((entry) =>
+        z.record(z.string(), z.json()).parse(JSON.parse(entry)),
+      ),
+    ).toEqual([
+      expect.objectContaining({
         source: "agar",
         operation: "host.command-sync",
+        reason: "command_not_declared",
         failureKind: "Error",
         code: "COMMAND_NOT_DECLARED",
         subject: "app/go-to-file",
@@ -2322,10 +2327,15 @@ it("LAW: a command failure other than the close itself is still reported after c
         root.commands.register(declaredCommands[0], () => undefined),
       ).rejects.toBeInstanceOf(AppError);
       await new Promise<void>((resolve) => setTimeout(resolve, 0));
-      expect(reports()).toEqual([
-        JSON.stringify({
+      expect(
+        reports().map((entry) =>
+          z.record(z.string(), z.json()).parse(JSON.parse(entry)),
+        ),
+      ).toEqual([
+        expect.objectContaining({
           source: "agar",
           operation: "host.command-sync",
+          reason: "internal",
           failureKind: "Error",
           subject: "app/new-draft",
         }),

@@ -244,13 +244,17 @@ describe("App SDK browser bridge", () => {
     expect(reportFocus).toHaveBeenCalledOnce();
     expect(onBroken).toHaveBeenCalledOnce();
     expect(onBroken).toHaveBeenCalledWith(failure);
-    expect(failureLog).toHaveBeenCalledWith(
-      JSON.stringify({
-        source: "agar",
-        operation: "browser-bridge.host-call",
-        failureKind: "Error",
-      }),
-      expect.anything(),
+    const entry: unknown = JSON.parse(String(failureLog.mock.calls[0]?.[0]));
+    expect(entry).toMatchObject({
+      source: "agar",
+      operation: "browser-bridge.host-call",
+      failureKind: "Error",
+      reason: "internal",
+      cause: { kind: "error", name: "Error" },
+    });
+    expect(entry).toHaveProperty(
+      "ref",
+      expect.stringMatching(/^[a-f0-9-]{36}$/u),
     );
     expect(JSON.stringify(failureLog.mock.calls)).not.toContain(
       "private focus data",

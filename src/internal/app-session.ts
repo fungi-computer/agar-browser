@@ -1,4 +1,9 @@
 import {
+  AppFailureCodec,
+  appErrorData,
+  type AppFailureWire,
+} from "@fungi.computer/agar/failure";
+import {
   parseStatusAction,
   parseStatusItems,
 } from "@fungi.computer/agar/host-contract";
@@ -40,10 +45,6 @@ import type {
   BeforeAppClose,
 } from "@fungi.computer/agar";
 import { navigationActivationAllowed } from "@fungi.computer/agar";
-import {
-  appErrorFromData,
-  type AppErrorData,
-} from "@fungi.computer/agar/host-contract";
 
 import { AppError } from "@fungi.computer/agar/errors";
 import { reportCatchFailure } from "@fungi.computer/agar/host-contract";
@@ -81,7 +82,6 @@ import {
   parseBootstrapResult,
   parseHostReconfiguration,
   parseContext,
-  parseErrorData,
   parseFact,
   parseAgentSessionSelection,
   parseIdentity,
@@ -130,7 +130,7 @@ type ClientState = {
   readonly bindings: ReturnType<typeof createLocalBindingState>;
   readonly chords: ReturnType<typeof createReservedChordState>;
   readonly context: ReturnType<typeof createReadonlyStore<AppContext>>;
-  disconnect?: (error?: AppErrorData) => void;
+  disconnect?: (error?: AppFailureWire) => void;
   hostClosing: boolean;
   readonly lifecycle: ReturnType<typeof createReadonlyStore<AppLifecycle>>;
   readonly theme: ReturnType<typeof createReadonlyStore<string>>;
@@ -151,17 +151,18 @@ class AppClientTarget extends RpcTarget implements AppClientRpc {
     this.#state = state;
   }
 
-  disconnect(error?: AppErrorData) {
+  disconnect(error?: AppFailureWire) {
     try {
       if (this.#disposed) throw disconnected();
-      const cause = error === undefined ? undefined : parseErrorData(error);
+      const cause =
+        error === undefined ? undefined : AppFailureCodec.fromData(error);
       // Record the acknowledged close before the transport can break, while
       // leaving the port alive long enough to send the acknowledgement.
       this.#state.hostClosing = true;
       if (cause)
         reportCatchFailure(
           "app-session.rpc-disconnect",
-          appErrorFromData(cause),
+          AppFailureCodec.toAppError(cause),
         );
       // The RPC result is the graceful-disconnect acknowledgement. Closing the
       // port on a later turn lets Cap'n Web send that acknowledgement first.
@@ -481,21 +482,19 @@ function createRoot(options: {
 function createRootBridge(
   options: Parameters<typeof createRoot>[0],
   identity: ReturnType<typeof parseIdentity>,
-  dispose: (error: AppErrorData) => void,
+  dispose: (error: AppFailureWire) => void,
 ): () => void {
   return installBrowserBridge({
     bindings: options.state.bindings,
     chords: options.state.chords,
     identity,
     onBroken: (cause) => {
-      dispose({
-        code: "DISCONNECTED",
-        message:
-          cause instanceof AppError
-            ? cause.message
-            : "The app host rejected a browser bridge operation",
-        retryable: true,
-      });
+      // A broken bridge is a lost connection unless the App error says why.
+      dispose(
+        cause instanceof AppError
+          ? appErrorData(cause)
+          : { reason: "disconnected", retryable: true },
+      );
     },
     remote: options.remote,
     window: options.options.window,
@@ -508,7 +507,7 @@ function createRootRuntime(
   capabilities: ReturnType<typeof createCapabilityDirectory>,
 ): AppRoot {
   let disposed = false;
-  const dispose = (error?: AppErrorData): void => {
+  const dispose = (error?: AppFailureWire): void => {
     if (disposed) return;
     disposed = true;
     exhaustCleanup(
@@ -583,8 +582,7 @@ function createRootRuntime(
     assertConnected,
     () => {
       dispose({
-        code: "DISCONNECTED",
-        message: "The app host rejected a terminal command operation",
+        reason: "disconnected",
         retryable: true,
       });
     },
@@ -923,10 +921,9 @@ function disconnected(): AppError {
   });
 }
 
-function disposeRemoteSession(dispose: (error: AppErrorData) => void): void {
+function disposeRemoteSession(dispose: (error: AppFailureWire) => void): void {
   dispose({
-    code: "DISCONNECTED",
-    message: "The app host disconnected",
+    reason: "disconnected",
     retryable: true,
   });
 }
@@ -948,10 +945,9 @@ function exposeRoot(value: AppRoot): AppRoot {
   return Object.freeze(value);
 }
 
-function gracefulDisconnect(): AppErrorData {
+function gracefulDisconnect(): AppFailureWire {
   return {
-    code: "DISCONNECTED",
-    message: "The app host disconnected",
+    reason: "disconnected",
     retryable: false,
   };
 }

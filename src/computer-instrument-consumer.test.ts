@@ -183,7 +183,11 @@ it.each([
     const refused = await readComputerFailure(
       Response.json(body, { status: 503 }),
     );
-    expect(refused).toMatchObject({ code: "HOST_FAILURE", retryable });
+    expect(refused).toMatchObject({
+      code: "COMPUTER_REFUSED",
+      reason: "computer_refused",
+      retryable,
+    });
     expect(describeComputerRefusal(refused).message).toBe(message);
     expect(describeComputerRefusal(refused).message).not.toContain(
       "Reopen the App",

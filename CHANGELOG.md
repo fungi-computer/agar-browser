@@ -1,5 +1,18 @@
 # @fungi.computer/agar-browser
 
+## 0.3.33
+
+### Patch Changes
+
+- Changes since 0.3.32:
+
+  - fix(agar): keep host-owned failure reasons out of the app envelope
+  - fix(agar): finish shared failure wire consumers
+  - fix(agar): preserve typed failures across owned transports
+
+- Updated dependencies
+  - @fungi.computer/agar@0.45.6
+
 ## 0.3.32
 
 ### Patch Changes
