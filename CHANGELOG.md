@@ -1,5 +1,22 @@
 # @fungi.computer/agar-browser
 
+## 0.3.46
+
+### Patch Changes
+
+- Changes since 0.3.45:
+
+  - fix(tooling): pack each package once for every stranger proof
+
+- Updated dependencies
+- Updated dependencies
+- Updated dependencies
+- Updated dependencies
+  - @fungi.computer/agar@0.46.3
+  - @fungi.computer/cairn@0.1.2
+  - @fungi.computer/stipe@0.1.4
+  - @fungi.computer/whistle@0.5.0
+
 ## 0.3.45
 
 ### Patch Changes
