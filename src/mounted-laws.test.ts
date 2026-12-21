@@ -1694,3 +1694,131 @@ async function rawPeer(protocolVersion: 4 | 5) {
     },
   };
 }
+
+it.each([
+  "approvals",
+  "marketplace.purchase",
+  "agent.manage",
+  "model.keys.team.manage",
+  "roles.manage",
+  "apps.access.manage",
+  "apps.updates.decide",
+])(
+  "Agent commands cannot enter a guest holding the human-class %s capability",
+  async (id) => {
+    let invoke:
+      Parameters<AppHostHandlers["registerCommands"]>[0]["invoke"] | undefined;
+    class HumanHandle extends RpcTarget {}
+    const test = await prepareMount(
+      false,
+      undefined,
+      undefined,
+      undefined,
+      [{ id, version: 1, handle: new HumanHandle() }],
+      undefined,
+      undefined,
+      {
+        registerCommands: (registration) => {
+          invoke = registration.invoke;
+          return Promise.resolve({
+            update: () => undefined,
+            dispose: () => undefined,
+          });
+        },
+      },
+    );
+    const mutate = vi.fn(() => ({ approved: true }));
+    try {
+      await test.mount.root.commands.register(
+        {
+          id: "decide",
+          title: "Decide",
+          category: "Security",
+          projections: { agent: {} },
+        },
+        mutate,
+      );
+      if (invoke === undefined) throw new Error("Missing host invocation");
+      await expect(invoke("decide", { origin: "agent" })).rejects.toMatchObject(
+        { code: "human_confirmation_required" },
+      );
+      expect(mutate).not.toHaveBeenCalled();
+    } finally {
+      test.mount.root.dispose();
+      test.mount.host.dispose();
+      test.restore();
+    }
+  },
+);
+
+it("cannot add human access while an Agent command is running, and removing it does not reopen Agent authority", async () => {
+  let invoke:
+    Parameters<AppHostHandlers["registerCommands"]>[0]["invoke"] | undefined;
+  const test = await prepareMount(
+    false,
+    undefined,
+    undefined,
+    undefined,
+    [],
+    undefined,
+    undefined,
+    {
+      registerCommands: (registration) => {
+        invoke = registration.invoke;
+        return Promise.resolve({
+          update: () => undefined,
+          dispose: () => undefined,
+        });
+      },
+    },
+  );
+  let finish: (() => void) | undefined;
+  const started = Promise.withResolvers<undefined>();
+  class HumanHandle extends RpcTarget {}
+  const context = launch().context;
+  try {
+    await test.mount.root.commands.register(
+      {
+        id: "hold",
+        title: "Hold",
+        category: "Test",
+        projections: { agent: {} },
+      },
+      () =>
+        new Promise<undefined>((resolve) => {
+          finish = () => {
+            resolve(undefined);
+          };
+          started.resolve(undefined);
+        }),
+    );
+    if (!invoke) throw new Error("Missing host invocation");
+    const pending = invoke("hold", { origin: "agent" });
+    await started.promise;
+    await expect(
+      test.mount.host.reconfigure({
+        context,
+        capabilities: [
+          { id: "approvals", version: 1, handle: new HumanHandle() },
+        ],
+      }),
+    ).rejects.toMatchObject({ code: "CAPABILITY_DENIED" });
+    finish?.();
+    await pending;
+    await test.mount.host.reconfigure({
+      context,
+      capabilities: [
+        { id: "approvals", version: 1, handle: new HumanHandle() },
+      ],
+    });
+    await test.mount.host.reconfigure({ context, capabilities: [] });
+    await expect(invoke("hold", { origin: "agent" })).rejects.toMatchObject({
+      code: "human_confirmation_required",
+    });
+  } finally {
+    finish?.();
+    test.mount.root.dispose();
+    test.mount.host.dispose();
+    test.restore();
+  }
+});

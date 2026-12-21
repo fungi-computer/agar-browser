@@ -1,5 +1,21 @@
 # @fungi.computer/agar-browser
 
+## 0.4.0
+
+### Minor Changes
+
+- Changes since 0.3.52:
+
+  - fix(agar-browser): declare the batch unit test entry
+  - feat(whistle): expose mounted forms through agent ui tools
+
+### Patch Changes
+
+- Updated dependencies
+- Updated dependencies
+  - @fungi.computer/agar@0.47.0
+  - @fungi.computer/whistle@0.6.0
+
 ## 0.3.52
 
 ### Patch Changes

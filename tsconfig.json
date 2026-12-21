@@ -26,8 +26,14 @@
     "noFallthroughCasesInSwitch": true,
     "skipLibCheck": false,
     "noEmit": true,
-    "rootDir": "."
+    "rootDir": ".",
+    "jsx": "react-jsx"
   },
-  "include": ["src/**/*.ts", "test/stranger/*.mts", "test/**/*.ts"],
+  "include": [
+    "src/**/*.ts",
+    "test/stranger/*.mts",
+    "test/**/*.ts",
+    "test/**/*.tsx"
+  ],
   "exclude": ["dist", "node_modules"]
 }
