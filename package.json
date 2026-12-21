@@ -57,7 +57,7 @@
     "@types/react-dom": "18.3.0",
     "@tanstack/react-query": "5.102.8",
     "zod": "4.4.3",
-    "@fungi.computer/caps": "0.27.0",
+    "@fungi.computer/caps": "0.27.1",
     "@fungi.computer/knapsack": "0.5.1",
     "@fungi.computer/mycelium": "0.6.31",
     "@tanstack/react-form": "1.33.2"
