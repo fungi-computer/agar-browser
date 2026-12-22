@@ -1,5 +1,16 @@
 # @fungi.computer/agar-browser
 
+## 0.4.4
+
+### Patch Changes
+
+- Changes since 0.4.3:
+
+  - fix(agar): say an unknown failure in plain words
+
+- Updated dependencies
+  - @fungi.computer/agar@0.49.1
+
 ## 0.4.3
 
 ### Patch Changes

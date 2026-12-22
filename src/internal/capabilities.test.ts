@@ -92,7 +92,7 @@ describe("a capability handle retired by replace()", () => {
     );
     expect(failure).toMatchObject({ name: "AppError", code: "DISCONNECTED" });
     expect(typedFailureMessage("It failed", failure)).not.toContain(
-      "did not describe",
+      "went wrong on our side",
     );
     const current = controller.directory.require(computerList);
     await expect(
