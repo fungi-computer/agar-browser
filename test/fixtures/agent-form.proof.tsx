@@ -7,6 +7,7 @@ import { formCommand } from "@fungi.computer/caps/form-command";
 import * as z from "zod";
 
 const app = await connectApp({ host: "parent" });
+let submissions = 0;
 function Profile() {
   const [saved, setSaved] = useState("");
   const form = useForm({
@@ -20,6 +21,7 @@ function Profile() {
         ),
     },
     onSubmit: ({ value }) => {
+      submissions += 1;
       setSaved(value.name);
     },
   });
@@ -67,6 +69,7 @@ if (!container) throw new Error("Missing App container");
 const root = createRoot(container);
 root.render(<Profile />);
 Object.assign(globalThis, {
+  submissions: () => submissions,
   unmount: () => {
     root.unmount();
   },

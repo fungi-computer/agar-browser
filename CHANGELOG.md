@@ -1,5 +1,20 @@
 # @fungi.computer/agar-browser
 
+## 0.4.3
+
+### Patch Changes
+
+- Changes since 0.4.2:
+
+  - fix(agar): reserve app opening origin for host execution
+  - fix(nacre): scope agent opening to its selected app window
+  - fix(agents): expose open_app and retain human authority fencing
+
+- Updated dependencies
+- Updated dependencies
+  - @fungi.computer/agar@0.49.0
+  - @fungi.computer/stipe@0.1.5
+
 ## 0.4.2
 
 ### Patch Changes
