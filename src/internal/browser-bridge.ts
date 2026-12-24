@@ -12,7 +12,11 @@ import {
   normalizeHtmlKeyName,
 } from "@opentui/keymap/html";
 
-import type { AppIdentity, FocusState } from "@fungi.computer/agar";
+import type {
+  AppCommands,
+  AppIdentity,
+  FocusState,
+} from "@fungi.computer/agar";
 import type {
   AppHostRpc,
   ReservedChord,
@@ -39,7 +43,7 @@ export type LocalBinding = Readonly<{
   run: () => void;
 }>;
 
-/** The App's current single-chord command bindings. */
+/** The App's current command bindings. */
 export type LocalBindingState = {
   get(): readonly LocalBinding[];
   subscribe(listener: () => void): () => void;
@@ -92,6 +96,45 @@ export function createReservedChordState(
   };
 }
 
+function appKeymap(documentElement: HTMLElement) {
+  const htmlHost = createHtmlKeymapHost(documentElement);
+  const lifetime = new AbortController();
+  const keymap = new Keymap<HTMLElement, HtmlKeymapEvent>(
+    Object.assign(htmlHost, {
+      onDestroy(listener: () => void) {
+        lifetime.signal.addEventListener("abort", listener);
+        return () => {
+          lifetime.signal.removeEventListener("abort", listener);
+        };
+      },
+    }),
+  );
+  addons.registerDefaultKeys(keymap);
+  addons.registerEmacsBindings(keymap);
+  addons.registerModBindings(keymap);
+  keymap.prependEventMatchResolver(htmlEventMatchResolver);
+  addons.registerEnabledFields(keymap);
+  const escape = addons.registerEscapeClearsPendingSequence(keymap);
+  let timeout: ReturnType<typeof setTimeout> | undefined;
+  const unsubscribe = keymap.on("pendingSequence", () => {
+    clearTimeout(timeout);
+    if (keymap.hasPendingSequence())
+      timeout = setTimeout(() => {
+        keymap.clearPendingSequence();
+      }, 1200);
+  });
+  return {
+    keymap,
+    htmlHost,
+    dispose: () => {
+      clearTimeout(timeout);
+      unsubscribe();
+      escape();
+      lifetime.abort();
+    },
+  };
+}
+
 export function installBrowserBridge(options: {
   readonly bindings?: LocalBindingState;
   readonly chords: ReservedChordState;
@@ -107,11 +150,7 @@ export function installBrowserBridge(options: {
     return () => {
       active = false;
     };
-  const htmlHost = createHtmlKeymapHost(documentElement);
-  const keymap = new Keymap<HTMLElement, HtmlKeymapEvent>(htmlHost);
-  addons.registerDefaultKeys(keymap);
-  addons.registerModBindings(keymap);
-  keymap.prependEventMatchResolver(htmlEventMatchResolver);
+  const { keymap, htmlHost, dispose } = appKeymap(documentElement);
   const supervise = createSupervisor(options.onBroken, () => active);
   let offReserved = registerReservedLayer(
     keymap,
@@ -160,18 +199,17 @@ export function installBrowserBridge(options: {
   options.window.addEventListener("focus", onWindowFocus);
   options.window.addEventListener("blur", onWindowBlur);
   const bindings = options.bindings;
-  const editing = () =>
-    currentFocus(options.window.document, options.identity.surfaceId).editing;
+  const editing = () => ownsBareKeys(options.window.document);
   let offLocal =
     bindings === undefined
       ? () => undefined
-      : registerLocalLayer(keymap, bindings, editing);
+      : registerLocalLayer(keymap, bindings.get(), editing);
   const offBindingSubscription =
     bindings === undefined
       ? () => undefined
       : bindings.subscribe(() => {
           offLocal();
-          offLocal = registerLocalLayer(keymap, bindings, editing);
+          offLocal = registerLocalLayer(keymap, bindings.get(), editing);
         });
   const offChordSubscription = options.chords.subscribe(() => {
     offReserved();
@@ -193,6 +231,7 @@ export function installBrowserBridge(options: {
     offReserved();
     offBindingSubscription();
     offLocal();
+    dispose();
   };
 }
 
@@ -253,16 +292,31 @@ function createSupervisor(
   };
 }
 
+function ownsBareKeys(document: Document) {
+  return (
+    Boolean(document.activeElement?.closest("[role=dialog],[role=menu]")) ||
+    textEntry(document)
+  );
+}
+
+function textEntry(document: Document) {
+  // A field inside a component's shadow root is focused there, not here.
+  let focused = document.activeElement;
+  while (focused?.shadowRoot?.activeElement)
+    focused = focused.shadowRoot.activeElement;
+  return Boolean(
+    focused?.closest(
+      "input, textarea, select, [contenteditable]:not([contenteditable='false']), [role=textbox]",
+    ),
+  );
+}
+
 function currentFocus(
   document: Document,
   surfaceId: string,
 ): Readonly<FocusState> {
-  const active = document.activeElement;
   return parseFocus({
-    editing: Boolean(
-      active?.matches("input, textarea, select, [contenteditable='true']") ===
-        true || active?.closest("[contenteditable='true']"),
-    ),
+    editing: textEntry(document),
     surface: document.hasFocus() ? surfaceId : null,
   });
 }
@@ -273,33 +327,108 @@ function currentFocus(
  */
 function registerLocalLayer(
   keymap: Keymap<HTMLElement, HtmlKeymapEvent>,
-  bindings: LocalBindingState,
+  bindings: readonly LocalBinding[],
   editing: () => boolean,
 ): () => void {
-  const values = bindings.get();
+  const assigned = new Set<string>();
+  const values = bindings.filter(({ key }) => {
+    if (key.startsWith("<leader>")) return false;
+    const sequence = keymap.parseKeySequence(key);
+    const id = JSON.stringify(sequence.map((part) => part.match));
+    if (assigned.has(id)) {
+      console.warn("Conflicting App shortcut", key);
+      return false;
+    }
+    assigned.add(id);
+    return true;
+  });
   return keymap.registerLayer({
     bindings: values.map((binding, index) => ({
       cmd: `app/${String(index)}`,
       key: binding.key,
     })),
-    commands: values.map((binding, index) => ({
-      name: `app/${String(index)}`,
-      run: (context: CommandContext<HTMLElement, HtmlKeymapEvent>) => {
-        const event = context.event.originalEvent;
-        if (event?.defaultPrevented || event?.isComposing) return false;
-        if (isBareKey(binding.key) && editing()) return false;
-        binding.run();
-        return undefined;
-      },
-    })),
+    commands: values.map((binding, index) => {
+      const first = keymap.parseKeySequence(binding.key)[0].stroke;
+      const bare = !first.ctrl && !first.meta && !first.super;
+      return {
+        name: `app/${String(index)}`,
+        // A sequence must yield before OpenTUI consumes its prefix.
+        enabled: () => !bare || !editing(),
+        run: (context: CommandContext<HTMLElement, HtmlKeymapEvent>) => {
+          const event = context.event.originalEvent;
+          if (event?.defaultPrevented || event?.isComposing) return false;
+          if (bare && event?.target instanceof Element) {
+            if (event.target.closest("[role=dialog],[role=menu]")) return false;
+            if (
+              event.key === "Enter" &&
+              event.target.closest("a,button,[role=tab]")
+            )
+              return false;
+          }
+          binding.run();
+          return undefined;
+        },
+      };
+    }),
     priority: 500,
   });
 }
 
-function isBareKey(binding: string): boolean {
-  return !/(?:^|\+)(?:ctrl|control|super|meta|cmd|alt|option|mod)\+/iu.test(
-    binding,
-  );
+/** Run a standalone preview's registered commands through the page's keymap.
+ * The first registration reads the page and attaches the layer; the last
+ * release removes it. Creating the commands needs no page.
+ */
+export function createPreviewCommands(): AppCommands {
+  const commands = new Map<string, LocalBinding[]>();
+  let owner: ReturnType<typeof appKeymap> | undefined;
+  let release: (() => void) | undefined;
+  const update = () => {
+    release?.();
+    if (!commands.size) {
+      owner?.dispose();
+      owner = undefined;
+      release = undefined;
+      return;
+    }
+    owner ??= appKeymap(document.documentElement);
+
+    release = registerLocalLayer(
+      owner.keymap,
+      [...commands.values()].flat(),
+      () => ownsBareKeys(document),
+    );
+  };
+  return {
+    register: (definition, handler, availability) => {
+      const rows = (definition.projections?.bindings?.values ?? []).map(
+        (key) => ({
+          key,
+          run: () => {
+            if (
+              (availability?.() ?? definition.availability)?.status ===
+              "unavailable"
+            )
+              return;
+            void Promise.resolve(
+              handler({
+                origin: "keyboard",
+                signal: new AbortController().signal,
+              }),
+            ).catch((cause: unknown) => {
+              console.warn("Preview command failed", cause);
+            });
+          },
+        }),
+      );
+      commands.set(definition.id, rows);
+      update();
+      return Promise.resolve(() => {
+        if (commands.get(definition.id) !== rows) return;
+        commands.delete(definition.id);
+        update();
+      });
+    },
+  };
 }
 
 function registerReservedLayer(

@@ -44,6 +44,8 @@ import type {
   AppNavigationState,
   AppWindow,
   BeforeAppClose,
+  AppUnsavedText,
+  UnsavedTextReader,
 } from "@fungi.computer/agar";
 import { navigationActivationAllowed } from "@fungi.computer/agar";
 
@@ -110,6 +112,7 @@ const rpcStubSchema = Schema.declare<RpcStub<object>>(
 import { createReadonlyStore } from "@fungi.computer/agar/host-contract";
 
 type ClientState = {
+  readonly unsavedText: Set<UnsavedTextReader>;
   capabilities?: CapabilityDirectoryController;
   beforeClose?: BeforeAppClose;
   back?: AppBackHandler;
@@ -182,6 +185,18 @@ class AppClientTarget extends RpcTarget implements AppClientRpc {
       return rpcSuccess(await (this.#state.beforeClose?.() ?? true));
     } catch (cause) {
       return rpcFailure<boolean>(cause);
+    }
+  }
+
+  async recoverUnsavedText() {
+    try {
+      if (this.#disposed) throw disconnected();
+      const drafts = await Promise.all(
+        [...this.#state.unsavedText].map((read) => Promise.resolve(read())),
+      );
+      return rpcSuccess(drafts.flat());
+    } catch (cause) {
+      return rpcFailure<readonly AppUnsavedText[]>(cause);
     }
   }
 
@@ -435,6 +450,7 @@ function createBrokenPromise(remote: RpcStub<AppHostRpc>): Promise<never> {
 
 function createClientState(): ClientState {
   return {
+    unsavedText: new Set(),
     hostClosing: false,
     noticeActions: new Map(),
     desktopNoticeKeys: new Set(),
@@ -525,6 +541,7 @@ function createRootRuntime(
         },
         () => {
           options.state.beforeClose = undefined;
+          options.state.unsavedText.clear();
           options.state.back = undefined;
           options.state.forward = undefined;
           options.state.activate = undefined;
@@ -712,6 +729,13 @@ function createAppWindow(
   });
   return Object.freeze({
     navigation,
+    onRecoverUnsavedText(reader: UnsavedTextReader) {
+      assertConnected();
+      state.unsavedText.add(reader);
+      return () => {
+        state.unsavedText.delete(reader);
+      };
+    },
     onBeforeClose(handler: BeforeAppClose) {
       assertConnected();
       if (state.beforeClose !== undefined)

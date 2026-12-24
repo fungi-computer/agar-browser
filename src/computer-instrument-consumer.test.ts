@@ -162,13 +162,16 @@ it.each([
   [
     "queued",
     { error: "unavailable", state: "queued", position: 3 },
-    "Your Computer is starting. Waiting for a free Computer: 2 ahead of you.",
+    "Your Computer is starting. Waiting for a free server: 2 ahead of you.",
     true,
   ],
   [
     "capacity",
-    { error: "capacity", reason: "your Team can run 1 Computers at once" },
-    "your Team can run 1 Computers at once",
+    {
+      error: "capacity",
+      reason: "your Team has no credit left; add credit to start it",
+    },
+    "your Team has no credit left; add credit to start it",
     false,
   ],
   [

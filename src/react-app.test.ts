@@ -81,7 +81,11 @@ function fixture() {
       clearNotice: unused,
       onNoticeAction: unused,
     },
-    window: { onBeforeClose: unused, navigation: inertHostNavigation },
+    window: {
+      onRecoverUnsavedText: () => () => undefined,
+      onBeforeClose: unused,
+      navigation: inertHostNavigation,
+    },
   };
   return { app, context, lifecycle, theme, dispose };
 }

@@ -1,5 +1,25 @@
 # @fungi.computer/agar-browser
 
+## 0.5.0
+
+### Minor Changes
+
+- Changes since 0.4.9:
+
+  - fix(agar-browser): keep single-key shortcuts alive on a focused tab
+  - fix(agar-browser): create preview commands without a page
+  - fix(agar-browser): keep single-key shortcuts out of every text field
+  - fix(browser): keep a browser open while its Team has credit
+  - fix(hub): show truthful Team membership screens
+  - feat(agar-browser): dispatch app key sequences through opentui
+
+### Patch Changes
+
+- Updated dependencies
+- Updated dependencies
+  - @fungi.computer/agar@0.50.0
+  - @fungi.computer/whistle@0.7.0
+
 ## 0.4.9
 
 ### Patch Changes

@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
   createLocalBindingState,
+  createPreviewCommands,
   createReservedChordState,
   installBrowserBridge,
 } from "./internal/browser-bridge.js";
@@ -45,6 +46,37 @@ describe("App SDK browser bridge", () => {
   afterEach(() => {
     document.body.innerHTML = "";
     vi.restoreAllMocks();
+  });
+
+  it("creates preview commands without a page and attaches them on registration", async () => {
+    vi.stubGlobal("document", undefined);
+    const commands = createPreviewCommands();
+    vi.unstubAllGlobals();
+    const press = () => {
+      const event = new KeyboardEvent("keydown", {
+        bubbles: true,
+        cancelable: true,
+        key: "j",
+      });
+      document.body.dispatchEvent(event);
+      return event.defaultPrevented;
+    };
+    const run = vi.fn(() => undefined);
+    expect(press()).toBe(false);
+    const release = await commands.register(
+      {
+        category: "Repository",
+        title: "Next file",
+        id: "next-file",
+        projections: { palette: {}, bindings: { values: ["j"] } },
+      },
+      run,
+    );
+    expect(press()).toBe(true);
+    expect(run).toHaveBeenCalledOnce();
+    release();
+    expect(press()).toBe(false);
+    expect(run).toHaveBeenCalledOnce();
   });
 
   it("LAW: a real DOM reserved chord is prevented once and invokes the host", async () => {

@@ -153,7 +153,7 @@ class CommandHandlerTarget extends RpcTarget implements CommandHandlerRpc {
 }
 
 /**
- * Project the commands' single-chord bindings for the iframe's App layer,
+ * Project the commands' bindings for the iframe's App layer,
  * including a command still registering with the host: an App republishes its
  * catalog as its state changes, and a key pressed while the replacement
  * registers runs once the host accepts it rather than falling through to the
@@ -171,7 +171,6 @@ function localBindings(
   for (const registration of registrations.values()) {
     const { availability, committed, definition, target } = registration;
     for (const key of definition.projections?.bindings?.values ?? []) {
-      if (key.trim().includes(" ") || key.startsWith("<")) continue;
       bindings.push({
         key,
         run: () => {

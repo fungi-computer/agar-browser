@@ -1696,6 +1696,9 @@ async function rawPeer(protocolVersion: 4 | 5) {
 }
 
 it.each([
+  "app.methods",
+  "app.backend",
+  "app.region",
   "approvals",
   "marketplace.purchase",
   "agent.manage",

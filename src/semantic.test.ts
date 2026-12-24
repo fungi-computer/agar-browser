@@ -224,6 +224,59 @@ it("LAW: the App owns one close consultation and release restores host close", a
   }
 });
 
+it("LAW: local unsaved-text recovery reads the App's live drafts without a server capability call", async () => {
+  const host = new IframeWindow("https://host.example");
+  const app = new IframeWindow("https://app.example");
+  app.parent = host;
+  app.peer = host;
+  host.peer = app;
+  const originalWindow = replaceWindow(app);
+  try {
+    const hostPromise = connectAppHost({
+      appWindow: asBrowserWindow(app),
+      expectedAppOrigin: app.origin,
+      handlers: mountedHandlers(),
+      hostWindow: asBrowserWindow(host),
+      launch: mountedLaunch(),
+    });
+    const root = await connectApp({ host: "parent" });
+    const mounted = await hostPromise;
+    let text = "An unsent message";
+    const release = root.window.onRecoverUnsavedText(() => [
+      { title: "Unsent message", text },
+    ]);
+    expect(await mounted.recoverUnsavedText()).toEqual([
+      { title: "Unsent message", text: "An unsent message" },
+    ]);
+    text = "My latest unsent message";
+    expect(await mounted.recoverUnsavedText()).toEqual([
+      { title: "Unsent message", text: "My latest unsent message" },
+    ]);
+    const releaseSecond = root.window.onRecoverUnsavedText(() =>
+      Promise.resolve([{ title: "Edited file", text: "My unsaved file" }]),
+    );
+    expect(await mounted.recoverUnsavedText()).toEqual([
+      { title: "Unsent message", text: "My latest unsent message" },
+      { title: "Edited file", text: "My unsaved file" },
+    ]);
+    release();
+    expect(await mounted.recoverUnsavedText()).toEqual([
+      { title: "Edited file", text: "My unsaved file" },
+    ]);
+    releaseSecond();
+    expect(await mounted.recoverUnsavedText()).toEqual([]);
+    const releaseFailure = root.window.onRecoverUnsavedText(() => {
+      throw new Error("Editor recovery failed");
+    });
+    await expect(mounted.recoverUnsavedText()).rejects.toBeInstanceOf(AppError);
+    releaseFailure();
+    expect(await mounted.recoverUnsavedText()).toEqual([]);
+    disposePair(root, mounted);
+  } finally {
+    restoreWindow(originalWindow);
+  }
+});
+
 it("LAW: navigation reports reach the host parsed and Back reaches its one owner", async () => {
   const host = new IframeWindow("https://host.example");
   const app = new IframeWindow("https://app.example");
@@ -2346,4 +2399,144 @@ it("LAW: a command failure other than the close itself is still reported after c
       return Promise.reject(new Error("registry broke"));
     },
   );
+});
+it("matches App sequences without taking their prefix from text entry", async () => {
+  const pair = await keyPair();
+  const input = document.createElement("input");
+  document.body.append(input);
+  const press = (key: string) => {
+    const event = new KeyboardEvent("keydown", {
+      bubbles: true,
+      cancelable: true,
+      key,
+    });
+    document.activeElement?.dispatchEvent(event);
+    return event.defaultPrevented;
+  };
+  try {
+    const run = vi.fn(() => undefined);
+    await pair.root.commands.register(
+      {
+        category: "Repository",
+        title: "Show code",
+        id: "code",
+        projections: {
+          palette: {},
+          bindings: { values: ["gc", "ctrl+x ctrl+s"] },
+        },
+      },
+      run,
+    );
+    input.focus();
+    expect(press("g")).toBe(false);
+    expect(press("c")).toBe(false);
+    input.blur();
+    expect(press("g")).toBe(true);
+    press("Escape");
+    expect(press("c")).toBe(false);
+    expect(press("g")).toBe(true);
+    expect(press("c")).toBe(true);
+    await vi.waitFor(() => {
+      expect(run).toHaveBeenCalledOnce();
+    });
+    const ctrlX = new KeyboardEvent("keydown", {
+      key: "x",
+      ctrlKey: true,
+      bubbles: true,
+      cancelable: true,
+    });
+    document.documentElement.dispatchEvent(ctrlX);
+    expect(ctrlX.defaultPrevented).toBe(true);
+    expect(pressCtrlS().defaultPrevented).toBe(true);
+    await vi.waitFor(() => {
+      expect(run).toHaveBeenCalledTimes(2);
+    });
+  } finally {
+    input.remove();
+    pair.close();
+  }
+});
+it("runs bare keys from a focused tab, which keeps only its own Enter", async () => {
+  const pair = await keyPair();
+  const tab = document.createElement("div");
+  tab.setAttribute("role", "tab");
+  tab.tabIndex = 0;
+  document.body.append(tab);
+  const press = (key: string) => {
+    const event = new KeyboardEvent("keydown", {
+      bubbles: true,
+      cancelable: true,
+      key,
+    });
+    tab.dispatchEvent(event);
+    return event.defaultPrevented;
+  };
+  try {
+    const next = vi.fn(() => undefined);
+    const open = vi.fn(() => undefined);
+    for (const [id, title, key, handler] of [
+      ["next-file", "Next file", "j", next],
+      ["open-commit", "Open commit", "return", open],
+    ] as const)
+      await pair.root.commands.register(
+        {
+          category: "Repository",
+          title,
+          id,
+          projections: { palette: {}, bindings: { values: [key] } },
+        },
+        handler,
+      );
+    tab.focus();
+    expect(press("j")).toBe(true);
+    await vi.waitFor(() => {
+      expect(next).toHaveBeenCalledOnce();
+    });
+    expect(press("Enter")).toBe(false);
+    expect(open).not.toHaveBeenCalled();
+  } finally {
+    tab.remove();
+    pair.close();
+  }
+});
+it("leaves bare keys to a plain-text editor and to a field inside a shadow root", async () => {
+  const pair = await keyPair();
+  const editor = document.createElement("div");
+  editor.setAttribute("contenteditable", "plaintext-only");
+  editor.tabIndex = 0;
+  const host = document.createElement("div");
+  const search = document.createElement("input");
+  host.attachShadow({ mode: "open" }).append(search);
+  document.body.append(editor, host);
+  const press = (target: Element) => {
+    const event = new KeyboardEvent("keydown", {
+      bubbles: true,
+      cancelable: true,
+      composed: true,
+      key: "j",
+    });
+    target.dispatchEvent(event);
+    return event.defaultPrevented;
+  };
+  try {
+    await pair.root.commands.register(
+      {
+        category: "Repository",
+        title: "Next file",
+        id: "next-file",
+        projections: { palette: {}, bindings: { values: ["j"] } },
+      },
+      () => undefined,
+    );
+    for (const field of [editor, search]) {
+      field.focus();
+      expect(press(field)).toBe(false);
+      field.blur();
+    }
+    expect(press(document.body)).toBe(true);
+  } finally {
+    editor.remove();
+    host.remove();
+    pair.close();
+  }
 });

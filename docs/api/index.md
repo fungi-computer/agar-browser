@@ -56,3 +56,19 @@ Connects this iframe page to its authenticated host.
 #### Returns
 
 `Promise`\<`AppRoot`\>
+
+---
+
+### createPreviewCommands()
+
+```ts
+function createPreviewCommands(): AppCommands;
+```
+
+Run a standalone preview's registered commands through the page's keymap. The
+first registration reads the page and attaches the layer; the last release
+removes it. Creating the commands needs no page.
+
+#### Returns
+
+`AppCommands`
