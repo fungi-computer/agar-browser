@@ -616,16 +616,10 @@ describe("Media Agar capability", () => {
     }
   });
 
-  it("waits for backend cancellation acknowledgement before settling the caller", async () => {
+  it("ends the waiting on an abort and leaves the paid work running", async () => {
     let finishGeneration!: (outcome: MediaGenerationOutcome) => void;
-    let acknowledgeCancellation!: () => void;
     class Owner extends RpcTarget {
-      readonly cancelSpy = vi.fn(
-        () =>
-          new Promise<void>((resolve) => {
-            acknowledgeCancellation = resolve;
-          }),
-      );
+      readonly cancelSpy = vi.fn(() => Promise.resolve());
       describe() {
         return Promise.resolve({
           computerId: "computer-a",
@@ -666,17 +660,25 @@ describe("Media Agar capability", () => {
         expect(finishGeneration).toBeTypeOf("function");
       });
       controller.abort();
-      await vi.waitFor(() => {
-        expect(owner.cancelSpy).toHaveBeenCalledOnce();
-      });
-      acknowledgeCancellation();
       await expect(generation).rejects.toMatchObject({
         code: "CANCELLED",
         retryable: false,
       });
+      expect(owner.cancelSpy).not.toHaveBeenCalled();
+      // Only an explicit stop reaches the host.
+      const session = await openMediaGeneration(granted.directory);
+      await session.cancelAttempt({
+        requestId: "request-a",
+        computerId: "computer-a",
+      });
       expect(owner.cancelSpy).toHaveBeenCalledOnce();
-      // The remote operation can still have provider work in flight after the
-      // acknowledgement; settlement does not assert that the provider stopped.
+      await expect(
+        session.cancelAttempt({
+          requestId: "request-a",
+          computerId: "computer-b",
+        }),
+      ).rejects.toMatchObject({ code: "IDENTITY" });
+      expect(owner.cancelSpy).toHaveBeenCalledOnce();
       finishGeneration(
         succeeded({
           bytes: 3,
