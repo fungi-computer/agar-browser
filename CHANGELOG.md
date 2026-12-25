@@ -1,5 +1,30 @@
 # @fungi.computer/agar-browser
 
+## 0.5.2
+
+### Patch Changes
+
+- Changes since 0.5.1:
+
+  - fix(agar-browser): a malformed shortcut leaves an App's others working
+  - fix(agar-browser): run an App's Ctrl and Cmd shortcuts while typing
+  - fix(errors): say why a failure happened and whether it was charged
+  - fix(marketplace): keep sending seller ids until the new Bazaar Release is
+    live
+  - fix(marketplace): keep seller Team ids out of gallery listings
+  - fix(agar): let no page win the keyboard by taking it again at once
+  - fix(agar-browser): say what the package is and how to install it
+  - fix(agar): bring a person back to their field when the keyboard returns
+
+- Updated dependencies
+- Updated dependencies
+- Updated dependencies
+- Updated dependencies
+  - @fungi.computer/agar@0.52.0
+  - @fungi.computer/cairn@0.1.3
+  - @fungi.computer/stipe@0.1.6
+  - @fungi.computer/whistle@0.7.1
+
 ## 0.5.1
 
 ### Patch Changes

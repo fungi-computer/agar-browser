@@ -117,8 +117,17 @@ export function installBrowserBridge(options: {
   const onFocusChange = () => {
     queueMicrotask(report);
   };
+  // A field also loses the focus on the way out of this window, and until that
+  // is done the window still seems focused. So the window's own blur goes first.
+  let left = false;
+  const onFocusOut = () => {
+    setTimeout(() => {
+      if (!left) report();
+    }, 0);
+  };
   documentElement.addEventListener("focusin", onFocusChange, true);
-  documentElement.addEventListener("focusout", onFocusChange, true);
+  documentElement.addEventListener("focusout", onFocusOut, true);
+  const stopKeepingPlace = keepPlace(options.window);
   // A click on non-focusable App content focuses this document without a
   // focusin, and the host cannot see a pointer inside the App's frame. The
   // document's own focus changes are what tell the host the App is in use.
@@ -130,7 +139,11 @@ export function installBrowserBridge(options: {
       report(focused);
     });
   };
-  const onWindowFocus = reportWindowFocus(true);
+  const reportWindowIn = reportWindowFocus(true);
+  const onWindowFocus = () => {
+    left = false;
+    reportWindowIn();
+  };
   const reportBlur = reportWindowFocus(false);
   // Focus moving into one of the App's own child frames blurs this window but
   // keeps the App in use, so only a blur that leaves the App is reported.
@@ -143,6 +156,7 @@ export function installBrowserBridge(options: {
       held === "EMBED"
     )
       return;
+    left = true;
     reportBlur();
   };
   options.window.addEventListener("focus", onWindowFocus);
@@ -164,12 +178,81 @@ export function installBrowserBridge(options: {
     if (!active) return;
     active = false;
     documentElement.removeEventListener("focusin", onFocusChange, true);
-    documentElement.removeEventListener("focusout", onFocusChange, true);
+    documentElement.removeEventListener("focusout", onFocusOut, true);
+    stopKeepingPlace();
     options.window.removeEventListener("focus", onWindowFocus);
     options.window.removeEventListener("blur", onWindowBlur);
     removeShortcuts();
   };
 }
+
+const placeKeptMs = 1_000;
+
+/**
+ * Another frame can take the keyboard by itself, and the host gives it back at
+ * once. The browser has then forgotten which field had it, so go back there,
+ * also when that frame takes it several times before we could.
+ */
+function keepPlace(window: Window): () => void {
+  const { document } = window;
+  let last: HTMLElement | null = null;
+  let kept: { readonly at: number; readonly place: HTMLElement } | null = null;
+  const focused = () => {
+    const { activeElement, body } = document;
+    return activeElement !== body && takesFocus(activeElement)
+      ? activeElement
+      : null;
+  };
+  const onFocusIn = () => {
+    last = focused();
+  };
+  // By the window's own blur the browser may already name nobody.
+  const onFocusOut = () => {
+    const leaving = last;
+    setTimeout(() => {
+      if (last === leaving) last = focused();
+    }, 0);
+  };
+  // A press here says itself where the keyboard goes.
+  const onPress = () => {
+    kept = null;
+  };
+  const recent = () =>
+    kept !== null && Date.now() - kept.at < placeKeptMs ? kept.place : null;
+  const onWindowBlur = () => {
+    const place = focused() ?? last ?? recent();
+    kept = place && { at: Date.now(), place };
+  };
+  const restore = () => {
+    // Taken again already: the next focus of this window tries once more.
+    if (!document.hasFocus()) return;
+    if (focused() === null) recent()?.focus({ preventScroll: true });
+    kept = null;
+  };
+  const onWindowFocus = () => {
+    setTimeout(restore, 0);
+  };
+  document.addEventListener("focusin", onFocusIn, true);
+  document.addEventListener("focusout", onFocusOut, true);
+  document.addEventListener("pointerdown", onPress, true);
+  // A key that comes first still belongs in that field.
+  document.addEventListener("keydown", restore, true);
+  window.addEventListener("blur", onWindowBlur);
+  window.addEventListener("focus", onWindowFocus);
+  return () => {
+    kept = null;
+    document.removeEventListener("focusin", onFocusIn, true);
+    document.removeEventListener("focusout", onFocusOut, true);
+    document.removeEventListener("pointerdown", onPress, true);
+    document.removeEventListener("keydown", restore, true);
+    window.removeEventListener("blur", onWindowBlur);
+    window.removeEventListener("focus", onWindowFocus);
+  };
+}
+
+/** The App may live in another document's window, with classes of its own. */
+const takesFocus = (element: Element | null): element is HTMLElement =>
+  element !== null && "focus" in element;
 
 /** Keeps the page's shortcuts equal to the host's chords and the App's bindings. */
 function attachShortcuts(

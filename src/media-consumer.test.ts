@@ -442,7 +442,7 @@ describe("Media Agar capability", () => {
       stage: "destination-write",
       retryable: true,
       message:
-        "Media generated an image but could not save it; retry this request to save the retained result.",
+        "The result was made but couldn't be saved. Retry this request to save it; that won't charge twice.",
     },
     {
       code: "INSUFFICIENT_CREDIT",

@@ -101,22 +101,22 @@ function registerLocalLayer(
     assigned.add(id);
     return true;
   });
-  return keymap.registerLayer({
+  const bareCommands = new Set<string>();
+  const release = keymap.registerLayer({
     bindings: values.map((binding, index) => ({
       cmd: `app/${String(index)}`,
       key: binding.key,
     })),
     commands: values.map((binding, index) => {
-      const first = keymap.parseKeySequence(binding.key)[0].stroke;
-      const bare = !first.ctrl && !first.meta && !first.super;
+      const name = `app/${String(index)}`;
       return {
-        name: `app/${String(index)}`,
+        name,
         // A sequence must yield before OpenTUI consumes its prefix.
-        enabled: () => !bare || !editing(),
+        enabled: () => !bareCommands.has(name) || !editing(),
         run: (context: CommandContext<HTMLElement, HtmlKeymapEvent>) => {
           const event = context.event.originalEvent;
           if (event?.defaultPrevented || event?.isComposing) return false;
-          if (bare && event?.target instanceof Element) {
+          if (bareCommands.has(name) && event?.target instanceof Element) {
             if (event.target.closest("[role=dialog],[role=menu]")) return false;
             if (
               event.key === "Enter" &&
@@ -131,6 +131,19 @@ function registerLocalLayer(
     }),
     priority: 500,
   });
+  // `mod` is Ctrl or Command only once registered: parsing the key text alone
+  // reads "mod+s" as the letter m, and Save would then yield to typing.
+  const registered = keymap.getCommandBindings({
+    visibility: "registered",
+    commands: values.map((_, index) => `app/${String(index)}`),
+  });
+  for (const [name, bindings] of registered) {
+    // A key the library cannot read is logged there and has no binding.
+    const first = bindings.at(0)?.sequence[0].stroke;
+    if (first !== undefined && !first.ctrl && !first.meta && !first.super)
+      bareCommands.add(name);
+  }
+  return release;
 }
 
 function registerReservedLayer(

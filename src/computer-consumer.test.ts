@@ -722,7 +722,7 @@ describe("Computer refusal", () => {
     ).toBe("Your Computer isn't answering right now (ref req_1).");
     // A code outside the Computer's vocabulary is not a refusal value.
     expect(describeComputerRefusal({ error: "future_code" }).message).toBe(
-      "The App couldn't complete this request.",
+      "The App failed on this request and didn't say why. Try again.",
     );
   });
 });

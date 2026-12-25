@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { WhistleJsonValue } from "@fungi.computer/whistle";
 import { createCapabilityDirectory } from "./internal/capabilities.js";
 import {
+  decodeMarketplaceBrowseResult,
   marketplaceBrowse,
   marketplacePurchase,
   type MarketplaceAcquisition,
@@ -128,4 +129,17 @@ describe("Marketplace capabilities", () => {
     ).rejects.toThrow();
     capabilities.close();
   });
+});
+
+it("reads a listing with or without the seller's Team id, and passes it on", () => {
+  for (const seller of [
+    { kind: "creator", name: "Seller" },
+    { kind: "creator", accountId: "team_seller", name: "Seller" },
+  ] as const) {
+    const read = decodeMarketplaceBrowseResult({
+      listings: [{ ...listing, seller }],
+      paid: false,
+    });
+    expect(read.listings[0]?.seller).toEqual(seller);
+  }
 });

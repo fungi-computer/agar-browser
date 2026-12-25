@@ -260,6 +260,70 @@ describe("App SDK browser bridge", () => {
     },
   );
 
+  it("LAW: a field left on the way out of the window is not reported as focus", async () => {
+    const field = document.body.appendChild(document.createElement("input"));
+    // The browser still says so while the keyboard is on its way out.
+    vi.spyOn(document, "hasFocus").mockReturnValue(true);
+    const { dispose, remote } = createBridgeHarness();
+    field.focus();
+    await vi.waitFor(() => {
+      expect(remote.reportFocus).toHaveBeenLastCalledWith({
+        editing: true,
+        surface: "surface",
+      });
+    });
+    remote.reportFocus.mockClear();
+    field.blur();
+    window.dispatchEvent(new Event("blur"));
+    await new Promise((done) => window.setTimeout(done, 5));
+    expect(remote.reportFocus.mock.calls).toEqual([
+      [{ editing: false, surface: null }],
+    ]);
+    // Leaving a field inside the App is still reported.
+    window.dispatchEvent(new Event("focus"));
+    await new Promise((done) => window.setTimeout(done, 5));
+    field.focus();
+    field.blur();
+    await vi.waitFor(() => {
+      expect(remote.reportFocus).toHaveBeenLastCalledWith({
+        editing: false,
+        surface: "surface",
+      });
+    });
+    dispose();
+  });
+
+  it("LAW: a keyboard that comes straight back returns to its field", async () => {
+    const field = document.body.appendChild(document.createElement("input"));
+    vi.spyOn(document, "hasFocus").mockReturnValue(true);
+    const { dispose } = createBridgeHarness();
+    const lose = () => {
+      field.focus();
+      field.blur();
+      window.dispatchEvent(new Event("blur"));
+    };
+    const back = async () => {
+      window.dispatchEvent(new Event("focus"));
+      await new Promise((done) => window.setTimeout(done, 5));
+      return document.activeElement;
+    };
+    lose();
+    expect(await back()).toBe(field);
+    // A press on the App's own ground chooses to leave the field.
+    lose();
+    document.body.dispatchEvent(new Event("pointerdown", { bubbles: true }));
+    expect(await back()).toBe(document.body);
+    // Later it is a new visit.
+    lose();
+    const now = Date.now();
+    vi.spyOn(Date, "now").mockReturnValue(now + 5_000);
+    expect(await back()).toBe(document.body);
+    vi.mocked(Date.now).mockRestore();
+    lose();
+    dispose();
+    expect(await back()).toBe(document.body);
+  });
+
   it("LAW: synchronous initial focus failure is queued after bridge construction", async () => {
     const failure = new Error("private focus data");
     const failureLog = vi

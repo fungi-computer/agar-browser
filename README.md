@@ -1,9 +1,14 @@
 # Agar Browser
 
-Connect your App page to its host. The connection owns its live context, grants,
-commands and browser input until you dispose it.
+Agar Browser connects an App's page to Fungi or Oyster, the host that opens it.
+It is for people building Apps with a web interface. The connection owns its
+live context, grants, commands and browser input until you dispose it.
 
 ## Quickstart
+
+```sh
+npm install @fungi.computer/agar-browser @tanstack/react-query react react-dom
+```
 
 ```ts
 import { connectApp } from "@fungi.computer/agar-browser";
