@@ -9,7 +9,8 @@ import {
 } from "@fungi.computer/whistle";
 import { parseFailure } from "@fungi.computer/whistle/wire";
 import type { Disposer } from "@fungi.computer/agar";
-import type { LocalBinding, LocalBindingState } from "./browser-bridge.js";
+import type { LocalBinding } from "./app-keymap.js";
+import type { LocalBindingState } from "./browser-bridge.js";
 import type {
   AppHostRpc,
   CommandHandlerRpc,

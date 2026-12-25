@@ -3,14 +3,12 @@ import { reportCatchFailure } from "@fungi.computer/agar/host-contract";
  * WHY: focused iframe input must report focus and forward only host-declared
  * reserved chords while retaining local event precedence (2026-08-27).
  */
-import { type CommandContext, Keymap } from "@opentui/keymap";
-import * as addons from "@opentui/keymap/addons";
 import {
-  createHtmlKeymapHost,
-  htmlEventMatchResolver,
-  type HtmlKeymapEvent,
-  normalizeHtmlKeyName,
-} from "@opentui/keymap/html";
+  type CreateAppKeymap,
+  loadAppKeymap,
+  whenAppKeymapLoads,
+} from "./app-keymap-loader.js";
+import type { AppKeymap, LocalBinding } from "./app-keymap.js";
 
 import type {
   AppCommands,
@@ -34,14 +32,6 @@ export type ReservedChordState = {
   subscribe(listener: () => void): () => void;
   update(value: readonly ReservedChord[]): void;
 };
-
-/** One of the App's own command bindings, run locally inside the iframe. */
-export type LocalBinding = Readonly<{
-  /** Keymap binding string, e.g. `mod+s`. */
-  key: string;
-  /** Run the command's own handler with keyboard origin. */
-  run: () => void;
-}>;
 
 /** The App's current command bindings. */
 export type LocalBindingState = {
@@ -96,49 +86,12 @@ export function createReservedChordState(
   };
 }
 
-function appKeymap(documentElement: HTMLElement) {
-  const htmlHost = createHtmlKeymapHost(documentElement);
-  const lifetime = new AbortController();
-  const keymap = new Keymap<HTMLElement, HtmlKeymapEvent>(
-    Object.assign(htmlHost, {
-      onDestroy(listener: () => void) {
-        lifetime.signal.addEventListener("abort", listener);
-        return () => {
-          lifetime.signal.removeEventListener("abort", listener);
-        };
-      },
-    }),
-  );
-  addons.registerDefaultKeys(keymap);
-  addons.registerEmacsBindings(keymap);
-  addons.registerModBindings(keymap);
-  keymap.prependEventMatchResolver(htmlEventMatchResolver);
-  addons.registerEnabledFields(keymap);
-  const escape = addons.registerEscapeClearsPendingSequence(keymap);
-  let timeout: ReturnType<typeof setTimeout> | undefined;
-  const unsubscribe = keymap.on("pendingSequence", () => {
-    clearTimeout(timeout);
-    if (keymap.hasPendingSequence())
-      timeout = setTimeout(() => {
-        keymap.clearPendingSequence();
-      }, 1200);
-  });
-  return {
-    keymap,
-    htmlHost,
-    dispose: () => {
-      clearTimeout(timeout);
-      unsubscribe();
-      escape();
-      lifetime.abort();
-    },
-  };
-}
-
 export function installBrowserBridge(options: {
   readonly bindings?: LocalBindingState;
   readonly chords: ReservedChordState;
   readonly identity: AppIdentity;
+  /** The shortcut code on its way; keys are the browser's until it is there. */
+  readonly keymap: Promise<CreateAppKeymap | undefined>;
   readonly onBroken: (cause?: unknown) => void;
   readonly remote: Pick<AppHostRpc, "reportFocus" | "invokeReservedChord">;
   readonly window: Window;
@@ -150,14 +103,7 @@ export function installBrowserBridge(options: {
     return () => {
       active = false;
     };
-  const { keymap, htmlHost, dispose } = appKeymap(documentElement);
   const supervise = createSupervisor(options.onBroken, () => active);
-  let offReserved = registerReservedLayer(
-    keymap,
-    options.chords,
-    options.remote,
-    supervise,
-  );
   const report = createFocusReporter(
     options,
     supervise,
@@ -167,9 +113,12 @@ export function installBrowserBridge(options: {
     },
     () => previous,
   );
-  const offFocus = htmlHost.onFocusChange(() => {
+  // Inside a focus event the document still shows the old focus.
+  const onFocusChange = () => {
     queueMicrotask(report);
-  });
+  };
+  documentElement.addEventListener("focusin", onFocusChange, true);
+  documentElement.addEventListener("focusout", onFocusChange, true);
   // A click on non-focusable App content focuses this document without a
   // focusin, and the host cannot see a pointer inside the App's frame. The
   // document's own focus changes are what tell the host the App is in use.
@@ -198,40 +147,68 @@ export function installBrowserBridge(options: {
   };
   options.window.addEventListener("focus", onWindowFocus);
   options.window.addEventListener("blur", onWindowBlur);
-  const bindings = options.bindings;
-  const editing = () => ownsBareKeys(options.window.document);
-  let offLocal =
-    bindings === undefined
-      ? () => undefined
-      : registerLocalLayer(keymap, bindings.get(), editing);
-  const offBindingSubscription =
-    bindings === undefined
-      ? () => undefined
-      : bindings.subscribe(() => {
-          offLocal();
-          offLocal = registerLocalLayer(keymap, bindings.get(), editing);
-        });
-  const offChordSubscription = options.chords.subscribe(() => {
-    offReserved();
-    offReserved = registerReservedLayer(
-      keymap,
-      options.chords,
-      options.remote,
-      supervise,
-    );
-  });
+  const removeShortcuts = whenAppKeymapLoads(
+    options.window,
+    options.keymap,
+    // Typing and modifier chords start no App sequence, so someone who keeps
+    // writing gets Ctrl+S as soon as the code is there.
+    (event) =>
+      !event.ctrlKey &&
+      !event.metaKey &&
+      !event.altKey &&
+      !ownsBareKeys(options.window.document),
+    (create) => attachShortcuts(create(documentElement), options, supervise),
+  );
   queueMicrotask(report);
   return () => {
     if (!active) return;
     active = false;
-    offFocus();
+    documentElement.removeEventListener("focusin", onFocusChange, true);
+    documentElement.removeEventListener("focusout", onFocusChange, true);
     options.window.removeEventListener("focus", onWindowFocus);
     options.window.removeEventListener("blur", onWindowBlur);
+    removeShortcuts();
+  };
+}
+
+/** Keeps the page's shortcuts equal to the host's chords and the App's bindings. */
+function attachShortcuts(
+  keymap: AppKeymap,
+  options: {
+    readonly bindings?: LocalBindingState;
+    readonly chords: ReservedChordState;
+    readonly remote: Pick<AppHostRpc, "invokeReservedChord">;
+    readonly window: Window;
+  },
+  supervise: (operation: () => PromiseLike<RpcResult<void>>) => void,
+): () => void {
+  const { bindings, chords, remote } = options;
+  const registerReserved = () =>
+    keymap.registerReserved(chords.get(), (id, repeat) => {
+      supervise(() => remote.invokeReservedChord(id, repeat));
+    });
+  const registerLocal = () =>
+    keymap.registerLocal(bindings?.get() ?? [], () =>
+      ownsBareKeys(options.window.document),
+    );
+  let offReserved = (): void => undefined;
+  let offLocal = (): void => undefined;
+  const offChordSubscription = chords.subscribe(() => {
+    offReserved();
+    offReserved = registerReserved();
+  });
+  const offBindingSubscription = bindings?.subscribe(() => {
+    offLocal();
+    offLocal = registerLocal();
+  });
+  offReserved = registerReserved();
+  offLocal = registerLocal();
+  return () => {
     offChordSubscription();
     offReserved();
-    offBindingSubscription();
+    offBindingSubscription?.();
     offLocal();
-    dispose();
+    keymap.dispose();
   };
 }
 
@@ -321,66 +298,14 @@ function currentFocus(
   });
 }
 
-/**
- * The App layer: its own registered bindings, below the reserved layer.
- * Text entry is a mode; bare keys yield to typing, modifier chords still run.
- */
-function registerLocalLayer(
-  keymap: Keymap<HTMLElement, HtmlKeymapEvent>,
-  bindings: readonly LocalBinding[],
-  editing: () => boolean,
-): () => void {
-  const assigned = new Set<string>();
-  const values = bindings.filter(({ key }) => {
-    if (key.startsWith("<leader>")) return false;
-    const sequence = keymap.parseKeySequence(key);
-    const id = JSON.stringify(sequence.map((part) => part.match));
-    if (assigned.has(id)) {
-      console.warn("Conflicting App shortcut", key);
-      return false;
-    }
-    assigned.add(id);
-    return true;
-  });
-  return keymap.registerLayer({
-    bindings: values.map((binding, index) => ({
-      cmd: `app/${String(index)}`,
-      key: binding.key,
-    })),
-    commands: values.map((binding, index) => {
-      const first = keymap.parseKeySequence(binding.key)[0].stroke;
-      const bare = !first.ctrl && !first.meta && !first.super;
-      return {
-        name: `app/${String(index)}`,
-        // A sequence must yield before OpenTUI consumes its prefix.
-        enabled: () => !bare || !editing(),
-        run: (context: CommandContext<HTMLElement, HtmlKeymapEvent>) => {
-          const event = context.event.originalEvent;
-          if (event?.defaultPrevented || event?.isComposing) return false;
-          if (bare && event?.target instanceof Element) {
-            if (event.target.closest("[role=dialog],[role=menu]")) return false;
-            if (
-              event.key === "Enter" &&
-              event.target.closest("a,button,[role=tab]")
-            )
-              return false;
-          }
-          binding.run();
-          return undefined;
-        },
-      };
-    }),
-    priority: 500,
-  });
-}
-
 /** Run a standalone preview's registered commands through the page's keymap.
  * The first registration reads the page and attaches the layer; the last
  * release removes it. Creating the commands needs no page.
  */
 export function createPreviewCommands(): AppCommands {
   const commands = new Map<string, LocalBinding[]>();
-  let owner: ReturnType<typeof appKeymap> | undefined;
+  let owner: AppKeymap | undefined;
+  let create: CreateAppKeymap | undefined;
   let release: (() => void) | undefined;
   const update = () => {
     release?.();
@@ -390,16 +315,13 @@ export function createPreviewCommands(): AppCommands {
       release = undefined;
       return;
     }
-    owner ??= appKeymap(document.documentElement);
-
-    release = registerLocalLayer(
-      owner.keymap,
-      [...commands.values()].flat(),
-      () => ownsBareKeys(document),
+    owner ??= create?.(document.documentElement);
+    release = owner?.registerLocal([...commands.values()].flat(), () =>
+      ownsBareKeys(document),
     );
   };
   return {
-    register: (definition, handler, availability) => {
+    register: async (definition, handler, availability) => {
       const rows = (definition.projections?.bindings?.values ?? []).map(
         (key) => ({
           key,
@@ -421,45 +343,13 @@ export function createPreviewCommands(): AppCommands {
         }),
       );
       commands.set(definition.id, rows);
+      create ??= await loadAppKeymap();
       update();
-      return Promise.resolve(() => {
+      return () => {
         if (commands.get(definition.id) !== rows) return;
         commands.delete(definition.id);
         update();
-      });
+      };
     },
   };
-}
-
-function registerReservedLayer(
-  keymap: Keymap<HTMLElement, HtmlKeymapEvent>,
-  chords: ReservedChordState,
-  remote: Pick<AppHostRpc, "reportFocus" | "invokeReservedChord">,
-  supervise: (operation: () => PromiseLike<RpcResult<void>>) => void,
-): () => void {
-  const values = chords.get();
-  return keymap.registerLayer({
-    bindings: values.map((chord) => ({
-      cmd: `reserved/${chord.id}`,
-      key: {
-        ctrl: chord.ctrlKey,
-        meta: chord.altKey,
-        name: normalizeHtmlKeyName(chord.key),
-        shift: chord.shiftKey,
-        super: chord.metaKey,
-      },
-    })),
-    commands: values.map((chord) => ({
-      name: `reserved/${chord.id}`,
-      run: (context: CommandContext<HTMLElement, HtmlKeymapEvent>) => {
-        const event = context.event.originalEvent;
-        if (event?.defaultPrevented || event?.isComposing) return false;
-        supervise(() =>
-          remote.invokeReservedChord(chord.id, event?.repeat ?? false),
-        );
-        return undefined;
-      },
-    })),
-    priority: 1000,
-  });
 }

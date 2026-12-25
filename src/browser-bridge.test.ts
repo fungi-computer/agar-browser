@@ -1,12 +1,15 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { loadAppKeymap } from "./internal/app-keymap-loader.js";
 import {
   createLocalBindingState,
   createPreviewCommands,
   createReservedChordState,
   installBrowserBridge,
 } from "./internal/browser-bridge.js";
+
+const keymap = loadAppKeymap();
 
 const disposedResult = () => ({
   ok: true as const,
@@ -35,6 +38,7 @@ function createBridgeHarness() {
       },
     ]),
     identity: { appId: "app", releaseId: "release", surfaceId: "surface" },
+    keymap,
     onBroken,
     remote,
     window,
@@ -81,6 +85,7 @@ describe("App SDK browser bridge", () => {
 
   it("LAW: a real DOM reserved chord is prevented once and invokes the host", async () => {
     const { dispose, invokeReservedChord, onBroken } = createBridgeHarness();
+    await keymap;
     const event = new KeyboardEvent("keydown", {
       bubbles: true,
       cancelable: true,
@@ -97,7 +102,7 @@ describe("App SDK browser bridge", () => {
     dispose();
   });
 
-  it("LAW: the App layer runs its own chords and bare keys yield to text entry", () => {
+  it("LAW: the App layer runs its own chords and bare keys yield to text entry", async () => {
     const bindings = createLocalBindingState();
     const save = vi.fn();
     const next = vi.fn();
@@ -105,6 +110,7 @@ describe("App SDK browser bridge", () => {
       bindings,
       chords: createReservedChordState([]),
       identity: { appId: "app", releaseId: "release", surfaceId: "surface" },
+      keymap,
       onBroken: vi.fn(),
       remote: {
         invokeReservedChord: vi.fn(() => Promise.resolve(disposedResult())),
@@ -112,6 +118,7 @@ describe("App SDK browser bridge", () => {
       },
       window,
     });
+    await keymap;
     bindings.update([
       { key: "ctrl+s", run: save },
       { key: "j", run: next },
@@ -148,6 +155,7 @@ describe("App SDK browser bridge", () => {
 
   it("LAW: composing DOM input is not forwarded as a reserved command", async () => {
     const { dispose, invokeReservedChord } = createBridgeHarness();
+    await keymap;
     const event = new KeyboardEvent("keydown", {
       bubbles: true,
       cancelable: true,
@@ -265,6 +273,7 @@ describe("App SDK browser bridge", () => {
     const dispose = installBrowserBridge({
       chords: createReservedChordState([]),
       identity: { appId: "app", releaseId: "release", surfaceId: "surface" },
+      keymap,
       onBroken,
       remote: { invokeReservedChord, reportFocus },
       window,

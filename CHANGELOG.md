@@ -1,5 +1,19 @@
 # @fungi.computer/agar-browser
 
+## 0.5.1
+
+### Patch Changes
+
+- Changes since 0.5.0:
+
+  - fix(agar-browser): keep an App connected when its shortcut code fails
+  - fix(agar-browser): let typing and one bad key leave shortcuts on
+  - perf(agar-browser): load the shortcut code beside the App, not before it
+  - fix(apps): enforce method approval and explain project file limits
+
+- Updated dependencies
+  - @fungi.computer/agar@0.51.0
+
 ## 0.5.0
 
 ### Minor Changes

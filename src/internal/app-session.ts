@@ -51,6 +51,7 @@ import { navigationActivationAllowed } from "@fungi.computer/agar";
 
 import { AppError } from "@fungi.computer/agar/errors";
 import { reportCatchFailure } from "@fungi.computer/agar/host-contract";
+import { loadAppKeymap } from "./app-keymap-loader.js";
 import {
   createLocalBindingState,
   createReservedChordState,
@@ -373,6 +374,8 @@ export async function connectAppPort(options: {
   const brokenPromise = createBrokenPromise(remote);
   try {
     performance.mark("fungi.app-open.agar-rpc-connect-start");
+    // Beside the handshake, so shortcuts are normally there when the App is.
+    const keymap = loadAppKeymap();
     const result = await Promise.race([
       remote.connect({
         epoch: options.epoch,
@@ -387,6 +390,7 @@ export async function connectAppPort(options: {
     const root = createRoot({
       bootstrap,
       bootstrapOwner,
+      keymap,
       options,
       remote,
       state,
@@ -475,6 +479,7 @@ function createClientState(): ClientState {
 function createRoot(options: {
   readonly bootstrap: HostBootstrapWire;
   readonly bootstrapOwner: Awaited<ReturnType<RpcStub<AppHostRpc>["connect"]>>;
+  readonly keymap: ReturnType<typeof loadAppKeymap>;
   readonly options: {
     readonly onDisposed: () => void;
     readonly port: MessagePort;
@@ -504,6 +509,7 @@ function createRootBridge(
     bindings: options.state.bindings,
     chords: options.state.chords,
     identity,
+    keymap: options.keymap,
     onBroken: (cause) => {
       // A broken bridge is a lost connection unless the App error says why.
       dispose(
