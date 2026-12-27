@@ -276,11 +276,13 @@ await test(
         {
           appId: "inkcap",
           origin: "agent",
+          askedBy: "agent",
           intent: { kind: "navigate", params: [] },
         },
         {
           role: "files",
           origin: "agent",
+          askedBy: "agent",
           intent: {
             kind: "navigate",
             params: [{ key: "path", value: "/notes/README.md" }],
