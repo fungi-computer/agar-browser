@@ -1,5 +1,20 @@
 # @fungi.computer/agar-browser
 
+## 0.6.0
+
+### Minor Changes
+
+- Changes since 0.5.12:
+
+  - fix(grove): keep the top bar on the chat the person opened, and show its
+    state
+  - feat(tourtois): move the top bar avatar with the open chat
+
+### Patch Changes
+
+- Updated dependencies
+  - @fungi.computer/agar@0.59.0
+
 ## 0.5.12
 
 ### Patch Changes

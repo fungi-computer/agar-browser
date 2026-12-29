@@ -1094,6 +1094,7 @@ it("LAW: synchronous command supervision isolates a throwing fatal callback", as
     openDesktopSettings: unused,
     reportFocus: unused,
     reportNavigation: unused,
+    reportAgentActivity: unused,
     reportAgentSessionSelection: unused,
     notify: unused,
     clearNotice: unused,
@@ -2099,6 +2100,10 @@ it("LAW: an App's status items reach its window decoded and bounded, and actions
           reports.push(items);
           return Promise.resolve();
         },
+        reportAgentActivity: (activity) => {
+          reports.push(activity);
+          return Promise.resolve();
+        },
         registerCommands: () =>
           Promise.resolve({
             update: () => undefined,
@@ -2149,6 +2154,22 @@ it("LAW: an App's status items reach its window decoded and bounded, and actions
       },
       { kind: "text", id: "save", text: "All changes saved", end: true },
     ] as const;
+    const activity = {
+      agentId: "agent",
+      sessionId: "session",
+      phase: "responding",
+      chosen: true,
+    } as const;
+    await root.ui.reportAgentActivity?.(activity);
+    await expect(
+      root.ui.reportAgentActivity?.({
+        ...activity,
+        // @ts-expect-error the phases are a closed set
+        phase: "dancing",
+      }),
+    ).rejects.toMatchObject({ code: "INVALID_ARGUMENT" });
+    expect(reports).toEqual([activity]);
+    reports.length = 0;
     await root.ui.reportStatus(items);
     expect(reports).toEqual([items]);
     await expect(

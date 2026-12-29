@@ -12,6 +12,8 @@
     "package/dist/internal/app-keymap.js",
     "package/dist/internal/app-session.d.ts",
     "package/dist/internal/app-session.js",
+    "package/dist/internal/activity-report.d.ts",
+    "package/dist/internal/activity-report.js",
     "package/dist/internal/back-inputs.d.ts",
     "package/dist/internal/back-inputs.js",
     "package/dist/internal/browser-bridge.d.ts",

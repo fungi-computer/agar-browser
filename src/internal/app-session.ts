@@ -57,6 +57,7 @@ import {
   createReservedChordState,
   installBrowserBridge,
 } from "./browser-bridge.js";
+import { createActivityReport } from "./activity-report.js";
 import { installBackInputs, macHistoryKeys } from "./back-inputs.js";
 import {
   createCapabilityDirectory,
@@ -799,6 +800,7 @@ function createRootUi(
 ): HostUi {
   /** Numbers each save, so its activation message cannot serve another. */
   let saves = 0;
+  const reportActivity = createActivityReport(remote);
   return Object.freeze({
     async requestComputerChoice() {
       assertConnected();
@@ -872,6 +874,12 @@ function createRootUi(
       // Actions are checked against this as soon as the App declares it.
       state.statusItems = parsed;
       await callRpc(remote.reportStatus(parsed), parseVoidResult);
+    },
+    async reportAgentActivity(
+      activity: Parameters<NonNullable<HostUi["reportAgentActivity"]>>[0],
+    ) {
+      assertConnected();
+      await reportActivity(activity);
     },
     async reportAgentSessionSelection(
       selection: Parameters<HostUi["reportAgentSessionSelection"]>[0],
