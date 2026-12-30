@@ -95,6 +95,14 @@ export function installBrowserBridge(options: {
   readonly onBroken: (cause?: unknown) => void;
   readonly remote: Pick<AppHostRpc, "reportFocus" | "invokeReservedChord">;
   readonly window: Window;
+  /** SDK observations supplement, never replace, the App's own draft readers. */
+  readonly localWork?: (
+    read: (
+      stored: (field: Element, value: string | null) => boolean,
+    ) => boolean,
+    /** Whether the person edited something a moment ago and may go on. */
+    typing: () => boolean,
+  ) => void;
 }): () => void {
   let active = true;
   let previous: Readonly<FocusState> | undefined;
@@ -104,6 +112,68 @@ export function installBrowserBridge(options: {
       active = false;
     };
   const supervise = createSupervisor(options.onBroken, () => active);
+  const fields = new Map<Element, string>();
+  const value = (field: Element) => {
+    if (field instanceof HTMLInputElement)
+      return field.type === "checkbox" || field.type === "radio"
+        ? String(field.checked)
+        : field.value;
+    if (
+      field instanceof HTMLTextAreaElement ||
+      field instanceof HTMLSelectElement
+    )
+      return field.value;
+    return field.textContent;
+  };
+  const remember = (event: Event) => {
+    const field = event
+      .composedPath()
+      .find(
+        (target): target is Element =>
+          target instanceof Element &&
+          target.matches("input,textarea,select,[contenteditable=true]"),
+      );
+    if (field && !fields.has(field)) fields.set(field, value(field));
+  };
+  const changed = (event: Event) => {
+    const field = event
+      .composedPath()
+      .find(
+        (target): target is Element =>
+          target instanceof Element &&
+          target.matches("input,textarea,select,[contenteditable=true]"),
+      );
+    // beforeinput/focus normally captured the old value. A change-only control
+    // is still an edit; absence of a baseline is never evidence it was saved.
+    if (field && !fields.has(field)) fields.set(field, "");
+  };
+  let editedAt = Number.NEGATIVE_INFINITY;
+  const edited = () => {
+    editedAt = Date.now();
+  };
+  const typing = () => Date.now() - editedAt < typingHoldsMs;
+  const read = (stored: (field: Element, value: string | null) => boolean) => {
+    for (const [field, original] of fields) {
+      if (!field.isConnected) fields.delete(field);
+      else if (value(field) !== original && !stored(field, value(field)))
+        return true;
+    }
+    // A nested document can own fields or playback this connection cannot
+    // inspect. It is uncertain, not empty. Playing media is local work too.
+    return (
+      documentElement.querySelector("iframe") !== null ||
+      Array.from(
+        documentElement.querySelectorAll<HTMLMediaElement>("audio,video"),
+      ).some((media) => !media.paused && !media.ended)
+    );
+  };
+  options.localWork?.(read, typing);
+  documentElement.addEventListener("beforeinput", edited, true);
+  documentElement.addEventListener("input", edited, true);
+  documentElement.addEventListener("focusin", remember, true);
+  documentElement.addEventListener("beforeinput", remember, true);
+  documentElement.addEventListener("input", changed, true);
+  documentElement.addEventListener("change", changed, true);
   const report = createFocusReporter(
     options,
     supervise,
@@ -177,6 +247,13 @@ export function installBrowserBridge(options: {
   return () => {
     if (!active) return;
     active = false;
+    documentElement.removeEventListener("focusin", remember, true);
+    documentElement.removeEventListener("beforeinput", remember, true);
+    documentElement.removeEventListener("beforeinput", edited, true);
+    documentElement.removeEventListener("input", edited, true);
+    documentElement.removeEventListener("input", changed, true);
+    documentElement.removeEventListener("change", changed, true);
+    fields.clear();
     documentElement.removeEventListener("focusin", onFocusChange, true);
     documentElement.removeEventListener("focusout", onFocusOut, true);
     stopKeepingPlace();
@@ -185,6 +262,9 @@ export function installBrowserBridge(options: {
     removeShortcuts();
   };
 }
+
+/** A pause this long ends the typing that a move by itself must not cut. */
+const typingHoldsMs = 5_000;
 
 const placeKeptMs = 1_000;
 

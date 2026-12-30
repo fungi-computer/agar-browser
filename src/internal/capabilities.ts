@@ -1,4 +1,7 @@
-import { disposeRpcValue } from "@fungi.computer/agar/host-contract";
+import {
+  disposeRpcValue,
+  observeHandleCalls,
+} from "@fungi.computer/agar/host-contract";
 import type {
   CapabilityContract,
   CapabilityDirectory,
@@ -6,10 +9,12 @@ import type {
 import type { CapabilityGrantWire } from "@fungi.computer/agar/host-contract";
 
 import { AppError } from "@fungi.computer/agar/errors";
+import { RpcStub } from "@fungi.computer/capnweb";
 import { parseCapabilityGrant } from "@fungi.computer/agar/host-contract";
 import { createReadonlyStore } from "@fungi.computer/agar/host-contract";
 
 export type CapabilityDirectoryController = {
+  readonly computerBusy: boolean;
   readonly directory: CapabilityDirectory;
   replace(values: readonly CapabilityGrantWire[]): void;
   disconnect(): void;
@@ -21,6 +26,19 @@ export function createCapabilityDirectory(
   const grants = new Map<string, object>();
   const version = createReadonlyStore(0);
   let disconnected = false;
+  let operations = 0;
+  // Deliberately conservative: recent Computer I/O is not proof every local
+  // byte has finished. A needless question is safer than interrupting a send.
+  const cooldownMs = 5_000;
+  let busyUntil = 0;
+  const startOperation = () => {
+    operations++;
+    busyUntil = Date.now() + cooldownMs;
+    return () => {
+      operations--;
+      busyUntil = Date.now() + cooldownMs;
+    };
+  };
 
   const decode = (nextValues: readonly CapabilityGrantWire[]) => {
     const next = new Map<string, object>();
@@ -35,6 +53,12 @@ export function createCapabilityDirectory(
             retryable: false,
           });
         }
+        if (grant.id.startsWith("computer."))
+          observeHandleCalls(
+            grant.handle,
+            startOperation,
+            (reply): reply is object => reply instanceof RpcStub,
+          );
         // Do not clone or freeze an object-capability handle.
         next.set(key, grant.handle);
       }
@@ -90,6 +114,9 @@ export function createCapabilityDirectory(
   });
   return {
     directory,
+    get computerBusy() {
+      return operations > 0 || Date.now() < busyUntil;
+    },
     replace(values) {
       if (disconnected)
         throw new AppError("The app connection is disposed", {

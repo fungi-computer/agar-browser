@@ -46,6 +46,7 @@ import type {
   BeforeAppClose,
   AppUnsavedText,
   UnsavedTextReader,
+  AppDraft,
 } from "@fungi.computer/agar";
 import { navigationActivationAllowed } from "@fungi.computer/agar";
 
@@ -115,8 +116,14 @@ import { createReadonlyStore } from "@fungi.computer/agar/host-contract";
 
 type ClientState = {
   readonly unsavedText: Set<UnsavedTextReader>;
+  hasLocalWork: (
+    stored: (field: Element, value: string | null) => boolean,
+  ) => boolean;
+  /** Whether the person edited something a moment ago. */
+  typing: () => boolean;
   capabilities?: CapabilityDirectoryController;
   beforeClose?: BeforeAppClose;
+  agentBusy?: boolean;
   back?: AppBackHandler;
   forward?: AppForwardHandler;
   activate?: AppNavigationActivationHandler;
@@ -181,22 +188,71 @@ class AppClientTarget extends RpcTarget implements AppClientRpc {
     }
   }
 
-  async requestClose() {
+  async requestClose(mode?: "automatic" | "silent" | "update") {
     try {
       if (this.#disposed) throw disconnected();
-      return rpcSuccess(await (this.#state.beforeClose?.() ?? true));
+      const guard = this.#state.beforeClose;
+      if (mode !== undefined) {
+        // Server-owned work may continue after a person's explicit consent.
+        const idle = () =>
+          !this.#state.agentBusy && !this.#state.capabilities?.computerBusy;
+        if (mode === "automatic" && !idle()) return rpcSuccess(false);
+        const allowed = await guard?.(
+          mode === "update" ? undefined : "automatic",
+        );
+        if (allowed === false) return rpcSuccess(false);
+        const work = await this.#unsavedWork();
+        if (work === "unsaved") return rpcSuccess(false);
+        const safe =
+          guard !== undefined &&
+          allowed === true &&
+          work === "none" &&
+          !this.#state.capabilities?.computerBusy &&
+          // A move by itself would take the letters typed after this answer.
+          (mode !== "automatic" || (idle() && !this.#state.typing()));
+        // Otherwise it cannot be told, which never moves a window by itself.
+        return rpcSuccess(safe ? ("guarded" as const) : mode !== "automatic");
+      }
+      return rpcSuccess(await (guard?.() ?? true));
     } catch (cause) {
+      if (mode !== undefined) {
+        reportCatchFailure("app-session.close-consultation", cause);
+        return rpcSuccess(mode !== "automatic");
+      }
       return rpcFailure<boolean>(cause);
     }
+  }
+
+  async #drafts(): Promise<readonly AppDraft[]> {
+    const drafts = await Promise.all(
+      [...this.#state.unsavedText].map((read) => Promise.resolve(read())),
+    );
+    return drafts.flat();
+  }
+
+  /**
+   * The one answer to "is there unsaved work", from the App's draft readers and
+   * what the SDK sees: known to be unsaved, clear, or impossible to tell.
+   */
+  async #unsavedWork(): Promise<"unsaved" | "none" | "unknown"> {
+    const drafts = await this.#drafts();
+    if (drafts.some(({ stored }) => stored === undefined)) return "unsaved";
+    const stored = (field: Element, value: string | null) =>
+      drafts.some(
+        (draft) => draft.stored?.field === field && draft.text === value,
+      );
+    return this.#state.hasLocalWork(stored) ? "unknown" : "none";
   }
 
   async recoverUnsavedText() {
     try {
       if (this.#disposed) throw disconnected();
-      const drafts = await Promise.all(
-        [...this.#state.unsavedText].map((read) => Promise.resolve(read())),
+      const drafts = await this.#drafts();
+      return rpcSuccess<readonly AppUnsavedText[]>(
+        drafts
+          .filter(({ stored, text }) => stored === undefined || text !== "")
+          .map(({ title, text }) => ({ title, text })),
       );
-      return rpcSuccess(drafts.flat());
     } catch (cause) {
       return rpcFailure<readonly AppUnsavedText[]>(cause);
     }
@@ -378,10 +434,15 @@ export async function connectAppPort(options: {
     // Beside the handshake, so shortcuts are normally there when the App is.
     const keymap = loadAppKeymap();
     const result = await Promise.race([
-      remote.connect({
-        epoch: options.epoch,
-        protocolVersion: options.protocolVersion,
-      }),
+      remote.connect(
+        {
+          epoch: options.epoch,
+          protocolVersion: options.protocolVersion,
+        },
+        true,
+        true,
+        true,
+      ),
       brokenPromise,
     ]);
     performance.mark("fungi.app-open.agar-rpc-connect-ready");
@@ -456,6 +517,8 @@ function createBrokenPromise(remote: RpcStub<AppHostRpc>): Promise<never> {
 function createClientState(): ClientState {
   return {
     unsavedText: new Set(),
+    hasLocalWork: () => false,
+    typing: () => false,
     hostClosing: false,
     noticeActions: new Map(),
     desktopNoticeKeys: new Set(),
@@ -521,6 +584,10 @@ function createRootBridge(
     },
     remote: options.remote,
     window: options.options.window,
+    localWork: (read, typing) => {
+      options.state.hasLocalWork = read;
+      options.state.typing = typing;
+    },
   });
 }
 
@@ -879,7 +946,19 @@ function createRootUi(
       activity: Parameters<NonNullable<HostUi["reportAgentActivity"]>>[0],
     ) {
       assertConnected();
-      await reportActivity(activity);
+      if (activity === null) {
+        state.agentBusy = false;
+        await reportActivity(null);
+        return;
+      }
+      const { busy, ...reported } = activity;
+      state.agentBusy =
+        busy ??
+        (reported.phase !== "idle" &&
+          reported.phase !== "done" &&
+          reported.phase !== "failed");
+      // The local close-safety hint is not part of the host's phase contract.
+      await reportActivity(reported);
     },
     async reportAgentSessionSelection(
       selection: Parameters<HostUi["reportAgentSessionSelection"]>[0],

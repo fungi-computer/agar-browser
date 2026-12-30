@@ -1,5 +1,23 @@
 # @fungi.computer/agar-browser
 
+## 0.6.8
+
+### Patch Changes
+
+- Changes since 0.6.7:
+
+  - fix(agar): do not move a window while the person is typing
+  - fix(agar): keep the RPC transport out of the first page download
+  - fix(agar): hold a window only for text no draft owner has stored
+  - fix(hub): preserve unconfirmed App work across updates
+  - fix(windows): preserve automatic recovery and close ownership
+  - fix(desktop): recheck manual page updates behind an input barrier
+  - fix(agar): keep busy windows and unsaved work open silently on polls
+  - fix(hub): move open app windows safely across releases
+
+- Updated dependencies
+  - @fungi.computer/agar@0.61.1
+
 ## 0.6.7
 
 ### Patch Changes

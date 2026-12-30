@@ -1,3 +1,4 @@
+import { computerList, computerWriteFile } from "@fungi.computer/agar/computer";
 import * as z from "zod";
 import { defineCapability } from "@fungi.computer/agar";
 import {
@@ -6,7 +7,12 @@ import {
   rpcDataSchema,
 } from "@fungi.computer/agar/rpc";
 // @vitest-environment jsdom
-import { APP_PROTOCOL_VERSION } from "@fungi.computer/agar/host-contract";
+import {
+  APP_PROTOCOL_VERSION,
+  APP_CONNECT_TYPE,
+  APP_READY_TYPE,
+  rpcSuccess,
+} from "@fungi.computer/agar/host-contract";
 import type {
   AppConnectMessage,
   AppHostRpc,
@@ -40,6 +46,7 @@ import { disposeRpcValue } from "@fungi.computer/agar/host-contract";
 import { createAppCommands } from "./internal/commands.js";
 import {
   parseCommand,
+  parseConnect,
   parseReservedChords,
   parseVoidResult,
 } from "@fungi.computer/agar/host-contract";
@@ -192,7 +199,143 @@ it("LAW: a page retries its handshake when the replacement host starts listening
   }
 });
 
+it("LAW: an unadvertised silent or automatic check never invokes an old App's ordinary guard", async () => {
+  const guard = vi.fn(() => true);
+  class PreviousClient extends RpcTarget {
+    requestClose() {
+      return Promise.resolve(rpcSuccess(guard()));
+    }
+    updateContext() {
+      return Promise.resolve(rpcSuccess(undefined));
+    }
+    disconnect() {
+      return Promise.resolve(rpcSuccess(undefined));
+    }
+  }
+  const host = new IframeWindow("https://host.example");
+  const app = new IframeWindow("https://app.example");
+  host.peer = app;
+  app.peer = host;
+  let peer: RpcStub<AppHostRpc> | undefined;
+  let port: MessagePort | undefined;
+  app.addEventListener("message", (event) => {
+    if (!(event instanceof MessageEvent)) return;
+    const message = parseConnect(event.data);
+    port = event.ports.at(0);
+    if (!port) throw new Error("Missing connection port");
+    peer = newMessagePortRpcSession<AppHostRpc>(port, new PreviousClient());
+    void peer.connect({
+      epoch: message.epoch,
+      protocolVersion: message.protocolVersion,
+    });
+  });
+  const waiting = connectAppHost({
+    appWindow: asBrowserWindow(app),
+    hostWindow: asBrowserWindow(host),
+    expectedAppOrigin: app.origin,
+    handlers: mountedHandlers(),
+    launch: mountedLaunch(),
+  });
+  host.postMessage(
+    { type: APP_READY_TYPE, protocolVersion: APP_PROTOCOL_VERSION },
+    "*",
+  );
+  const mounted = await waiting;
+  try {
+    expect(mounted.silentClose).toBe(false);
+    expect(await mounted.requestClose("silent")).toBe(false);
+    expect(await mounted.requestClose("automatic")).toBe(false);
+    expect(guard).not.toHaveBeenCalled();
+    expect(await mounted.requestClose()).toBe(true);
+    expect(guard).toHaveBeenCalledOnce();
+  } finally {
+    mounted.dispose();
+    if (peer) disposeRpcValue(peer);
+    port?.close();
+  }
+});
+
+it("LAW: a new App still connects to a previous strict, one-argument host", async () => {
+  const connected = vi.fn();
+  class PreviousHost extends RpcTarget {
+    connect(value: unknown) {
+      // The old host strictly parsed this object. Support must not add a key.
+      connected(
+        z
+          .strictObject({
+            epoch: z.string(),
+            protocolVersion: z.literal(APP_PROTOCOL_VERSION),
+          })
+          .parse(value),
+      );
+      return Promise.resolve(rpcSuccess(mountedLaunch()));
+    }
+    disconnect() {
+      return Promise.resolve(rpcSuccess(undefined));
+    }
+  }
+  const host = new IframeWindow("https://host.example");
+  const app = new IframeWindow("https://app.example");
+  app.parent = host;
+  app.peer = host;
+  host.peer = app;
+  const originalWindow = replaceWindow(app);
+  const channel = new MessageChannel();
+  const peer = newMessagePortRpcSession(channel.port1, new PreviousHost());
+  host.addEventListener(
+    "message",
+    () => {
+      app.postMessage(
+        {
+          type: APP_CONNECT_TYPE,
+          epoch: "previous-host-epoch",
+          protocolVersion: APP_PROTOCOL_VERSION,
+        },
+        "*",
+        [channel.port2],
+      );
+    },
+    { once: true },
+  );
+  try {
+    const root = await connectApp({ host: "parent" });
+    expect(root.identity.appId).toBe("app");
+    expect(connected).toHaveBeenCalledOnce();
+    root.dispose();
+  } finally {
+    disposeRpcValue(peer);
+    channel.port1.close();
+    channel.port2.close();
+    restoreWindow(originalWindow);
+  }
+});
+
 it("LAW: the App owns one close consultation and release restores host close", async () => {
+  const clock = vi.spyOn(Date, "now");
+  const listing = Promise.withResolvers<undefined>();
+  const reports: unknown[] = [];
+  class Listing extends RpcTarget {
+    async list() {
+      await listing.promise;
+      return { path: "/", entries: [], nextOffset: null };
+    }
+  }
+  let closeFails = false;
+  class Writer extends RpcTarget {
+    write() {
+      return Promise.resolve();
+    }
+    close() {
+      return closeFails
+        ? Promise.reject(new Error("Close failed"))
+        : Promise.resolve();
+    }
+  }
+  class Files extends RpcTarget {
+    open() {
+      return Promise.resolve(new Writer());
+    }
+  }
   const host = new IframeWindow("https://host.example");
   const app = new IframeWindow("https://app.example");
   app.parent = host;
@@ -203,23 +346,157 @@ it("LAW: the App owns one close consultation and release restores host close", a
     const hostPromise = connectAppHost({
       appWindow: asBrowserWindow(app),
       expectedAppOrigin: app.origin,
-      handlers: mountedHandlers(),
+      handlers: {
+        ...mountedHandlers(),
+        reportAgentActivity: (activity) => {
+          reports.push(activity);
+          return Promise.resolve();
+        },
+      },
       hostWindow: asBrowserWindow(host),
-      launch: mountedLaunch(),
+      launch: {
+        ...mountedLaunch(),
+        capabilities: [
+          { ...computerList, handle: new Listing() },
+          { ...computerWriteFile, handle: new Files() },
+        ],
+      },
     });
     const root = await connectApp({ host: "parent" });
     const mounted = await hostPromise;
     expect(await mounted.requestClose()).toBe(true);
+    expect(mounted.silentClose).toBe(true);
+    expect(await mounted.requestClose("silent")).toBe(false);
+    expect(await mounted.requestUpdate()).toBeUndefined();
+    const text = root.window.onRecoverUnsavedText(() => [
+      { title: "Note", text: "A new edit" },
+    ]);
+    expect(await mounted.requestClose("silent")).toBe(false);
+    text();
+    const silentGuard = root.window.onBeforeClose(
+      (mode) => mode === "automatic",
+    );
+    const otherEditor = root.window.onRecoverUnsavedText(() => [
+      { title: "Instructions", text: "An unsent edit outside the composer" },
+    ]);
+    expect(await mounted.requestClose("automatic")).toBe(false);
+    otherEditor();
+    const report = root.ui.reportAgentActivity?.bind(root.ui);
+    if (report === undefined)
+      throw new Error("Missing Agent activity reporting");
+    await report({
+      agentId: "fern",
+      sessionId: "answer",
+      phase: "responding",
+      chosen: true,
+    });
+    expect(await mounted.requestClose("silent")).toBe(true);
+    expect(await mounted.requestClose("automatic")).toBe(false);
+    await report(null);
+    silentGuard();
+    expect(await mounted.requestClose("automatic")).toBe(false);
+    let mayClose = true;
+    const accept = root.window.onBeforeClose(() => mayClose);
+    const activity = {
+      agentId: "agent",
+      sessionId: "session",
+      phase: "waiting",
+      chosen: true,
+    } as const;
+    await root.ui.reportAgentActivity?.({ ...activity, busy: false });
+    const result = root.capabilities
+      .require(computerList)
+      .list({ path: "/", limit: 1, offset: 0 });
+    expect(await mounted.requestClose("silent")).toBe(false);
+    expect(await mounted.requestClose("automatic")).toBe(false);
+    listing.resolve(undefined);
+    await result;
+    expect(await mounted.requestClose("automatic")).toBe(false);
+    clock.mockReturnValue(Date.now() + 5_001);
+    expect(await mounted.requestClose("automatic")).toBe(true);
+    expect(reports.at(-1)).toEqual(activity);
+    await root.ui.reportAgentActivity?.(activity);
+    expect(await mounted.requestClose("automatic")).toBe(false);
+    await root.ui.reportAgentActivity?.({ ...activity, busy: true });
+    expect(await mounted.requestClose("automatic")).toBe(false);
+    await root.ui.reportAgentActivity?.({ ...activity, busy: false });
+    expect(await mounted.requestClose("automatic")).toBe(true);
+    // Even an empty edit (deleting saved text), including across a shadow
+    // boundary, supplements an otherwise positive App guard. Blur is no save.
+    const container = document.createElement("div");
+    const shadow = container.attachShadow({ mode: "open" });
+    const field = document.createElement("textarea");
+    field.value = "Previously saved text";
+    shadow.append(field);
+    document.body.append(container);
+    field.focus();
+    field.value = "";
+    field.dispatchEvent(
+      new InputEvent("input", { bubbles: true, composed: true }),
+    );
+    field.blur();
+    expect(await mounted.requestClose("automatic")).toBe(false);
+    expect(await mounted.requestUpdate()).toBeUndefined();
+    container.remove();
+    // The field is gone, but the person typed a moment ago and may go on: no
+    // move by itself. Their own Update is not held by that.
+    expect(await mounted.requestClose("automatic")).toBe(false);
+    expect(await mounted.requestClose("silent")).toBe(true);
+    clock.mockReturnValue(Date.now() + 5_001);
+    expect(await mounted.requestClose("automatic")).toBe(true);
+    // Opening a returned writer pins safety even before bytes start, and
+    // closing it still leaves the conservative recent-I/O cooldown.
+    const writer = await root.capabilities
+      .require(computerWriteFile)
+      .open({ path: "/photo" });
+    clock.mockReturnValue(Date.now() + 5_001);
+    expect(await mounted.requestClose("automatic")).toBe(false);
+    expect(await mounted.requestClose("silent")).toBe(false);
+    expect(await mounted.requestUpdate()).toBeUndefined();
+    closeFails = true;
+    await expect(writer.close()).rejects.toThrow();
+    clock.mockReturnValue(Date.now() + 5_001);
+    expect(await mounted.requestClose("automatic")).toBe(false);
+    closeFails = false;
+    await writer.close();
+    writer[Symbol.dispose]();
+    expect(await mounted.requestClose("automatic")).toBe(false);
+    clock.mockReturnValue(Date.now() + 5_001);
+    expect(await mounted.requestClose("automatic")).toBe(true);
+    const media = document.createElement("audio");
+    const playing = vi.spyOn(media, "paused", "get").mockReturnValue(false);
+    document.body.append(media);
+    expect(await mounted.requestClose("automatic")).toBe(false);
+    expect(await mounted.requestUpdate()).toBeUndefined();
+    media.remove();
+    playing.mockRestore();
+    const embedded = document.createElement("iframe");
+    document.body.append(embedded);
+    expect(await mounted.requestClose("automatic")).toBe(false);
+    expect(await mounted.requestUpdate()).toBeUndefined();
+    embedded.remove();
+    mayClose = false;
+    expect(await mounted.requestClose("automatic")).toBe(false);
+    accept();
     const release = root.window.onBeforeClose(() => false);
     expect(() => root.window.onBeforeClose(() => true)).toThrow(
       "already owns a close consultation",
     );
     expect(await mounted.requestClose()).toBe(false);
+    expect(await mounted.requestClose("silent")).toBe(false);
     release();
     release();
     expect(await mounted.requestClose()).toBe(true);
+    const throwing = root.window.onBeforeClose(() => {
+      throw new Error("An editor could not establish safety");
+    });
+    expect(await mounted.requestClose("automatic")).toBe(false);
+    expect(await mounted.requestClose("silent")).toBe(false);
+    expect(await mounted.requestUpdate()).toBeUndefined();
+    throwing();
     disposePair(root, mounted);
   } finally {
+    clock.mockRestore();
     restoreWindow(originalWindow);
   }
 });
@@ -271,6 +548,85 @@ it("LAW: local unsaved-text recovery reads the App's live drafts without a serve
     await expect(mounted.recoverUnsavedText()).rejects.toBeInstanceOf(AppError);
     releaseFailure();
     expect(await mounted.recoverUnsavedText()).toEqual([]);
+    disposePair(root, mounted);
+  } finally {
+    restoreWindow(originalWindow);
+  }
+});
+
+it("LAW: stored text holds no window, and unsaved text refuses every consultation", async () => {
+  const host = new IframeWindow("https://host.example");
+  const app = new IframeWindow("https://app.example");
+  app.parent = host;
+  app.peer = host;
+  host.peer = app;
+  const originalWindow = replaceWindow(app);
+  try {
+    const hostPromise = connectAppHost({
+      appWindow: asBrowserWindow(app),
+      expectedAppOrigin: app.origin,
+      handlers: mountedHandlers(),
+      hostWindow: asBrowserWindow(host),
+      launch: mountedLaunch(),
+    });
+    const root = await connectApp({ host: "parent" });
+    const mounted = await hostPromise;
+    root.window.onBeforeClose(() => true);
+    let text = "Saved already";
+    let stored = true;
+    root.window.onRecoverUnsavedText(() => [
+      {
+        title: "Unsent message",
+        text,
+        stored: stored ? { field: null } : undefined,
+      },
+    ]);
+    await expect(mounted.requestClose("automatic")).resolves.toBe(true);
+    await expect(mounted.requestUpdate()).resolves.toBe(true);
+    await expect(mounted.requestUpdate("silent")).resolves.toBe(true);
+    // It can still be copied out, without the note that it is stored.
+    expect(await mounted.recoverUnsavedText()).toStrictEqual([
+      { title: "Unsent message", text: "Saved already" },
+    ]);
+    stored = false;
+    await expect(mounted.requestClose("automatic")).resolves.toBe(false);
+    await expect(mounted.requestUpdate()).resolves.toBe(false);
+    await expect(mounted.requestUpdate("silent")).resolves.toBe(false);
+    stored = true;
+    text = "";
+    expect(await mounted.recoverUnsavedText()).toStrictEqual([]);
+    disposePair(root, mounted);
+  } finally {
+    restoreWindow(originalWindow);
+  }
+});
+
+it("LAW: a running answer never makes a page Update uncertain", async () => {
+  const host = new IframeWindow("https://host.example");
+  const app = new IframeWindow("https://app.example");
+  app.parent = host;
+  app.peer = host;
+  host.peer = app;
+  const originalWindow = replaceWindow(app);
+  try {
+    const hostPromise = connectAppHost({
+      appWindow: asBrowserWindow(app),
+      expectedAppOrigin: app.origin,
+      handlers: mountedHandlers(),
+      hostWindow: asBrowserWindow(host),
+      launch: mountedLaunch(),
+    });
+    const root = await connectApp({ host: "parent" });
+    const mounted = await hostPromise;
+    root.window.onBeforeClose(() => true);
+    await root.ui.reportAgentActivity?.({
+      agentId: "fern",
+      sessionId: "session",
+      phase: "responding",
+      chosen: true,
+    });
+    await expect(mounted.requestClose("automatic")).resolves.toBe(false);
+    await expect(mounted.requestUpdate()).resolves.toBe(true);
     disposePair(root, mounted);
   } finally {
     restoreWindow(originalWindow);
@@ -2160,7 +2516,9 @@ it("LAW: an App's status items reach its window decoded and bounded, and actions
       phase: "responding",
       chosen: true,
     } as const;
+    const releaseGuard = root.window.onBeforeClose(() => true);
     await root.ui.reportAgentActivity?.(activity);
+    expect(await mounted.requestClose("automatic")).toBe(false);
     await expect(
       root.ui.reportAgentActivity?.({
         ...activity,
@@ -2169,6 +2527,9 @@ it("LAW: an App's status items reach its window decoded and bounded, and actions
       }),
     ).rejects.toMatchObject({ code: "INVALID_ARGUMENT" });
     expect(reports).toEqual([activity]);
+    await root.ui.reportAgentActivity?.(null);
+    expect(await mounted.requestClose("automatic")).toBe(true);
+    releaseGuard();
     reports.length = 0;
     await root.ui.reportStatus(items);
     expect(reports).toEqual([items]);
