@@ -1,6 +1,6 @@
 {
   "name": "@fungi.computer/agar-browser",
-  "version": "0.6.10",
+  "version": "0.6.11",
   "author": "Levi <levi@technomancy.dev>",
   "description": "Authenticated App browser connections and React page mounting",
   "type": "module",
@@ -30,7 +30,7 @@
     "smoke": "node test/stranger/runtime.mjs"
   },
   "dependencies": {
-    "@fungi.computer/agar": "0.62.0",
+    "@fungi.computer/agar": "0.62.1",
     "@fungi.computer/capnweb": "0.12.0-fungi.3",
     "@fungi.computer/cairn": "0.1.3",
     "@fungi.computer/whistle": "0.8.0",
@@ -44,7 +44,7 @@
     "@tanstack/react-query": "^5.102.8"
   },
   "devDependencies": {
-    "@fungi.computer/nacre": "0.26.0",
+    "@fungi.computer/nacre": "0.26.1",
     "@types/node": "24.13.3",
     "@types/react": "18.3.3",
     "esbuild": "0.28.2",
@@ -58,8 +58,8 @@
     "@tanstack/react-query": "5.102.8",
     "zod": "4.4.3",
     "@fungi.computer/caps": "0.30.3",
-    "@fungi.computer/knapsack": "0.6.31",
-    "@fungi.computer/mycelium": "0.6.52",
+    "@fungi.computer/knapsack": "0.6.32",
+    "@fungi.computer/mycelium": "0.6.53",
     "@tanstack/react-form": "1.33.2"
   },
   "license": "MIT",
