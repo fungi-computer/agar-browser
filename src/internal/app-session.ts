@@ -7,6 +7,7 @@ import {
 import {
   parseStatusAction,
   parseStatusItems,
+  parseApprovalPreview,
 } from "@fungi.computer/agar/host-contract";
 import * as Schema from "effect/Schema";
 /**
@@ -114,6 +115,25 @@ const rpcStubSchema = Schema.declare<RpcStub<object>>(
 );
 import { createReadonlyStore } from "@fungi.computer/agar/host-contract";
 
+class ApprovalCreditReceiver extends RpcTarget {
+  #active = true;
+  readonly #receive: (text: string | null) => void;
+  constructor(receive: (text: string | null) => void) {
+    super();
+    this.#receive = receive;
+  }
+  close() {
+    if (!this.#active) return;
+    this.#active = false;
+    this.#receive(null);
+  }
+  update(value: string | null) {
+    const text = Schema.decodeUnknownSync(Schema.NullOr(Schema.String))(value);
+    if (this.#active) this.#receive(text);
+    return Promise.resolve();
+  }
+}
+
 type ClientState = {
   readonly unsavedText: Set<UnsavedTextReader>;
   hasLocalWork: (
@@ -143,6 +163,7 @@ type ClientState = {
   readonly bindings: ReturnType<typeof createLocalBindingState>;
   readonly chords: ReturnType<typeof createReservedChordState>;
   readonly context: ReturnType<typeof createReadonlyStore<AppContext>>;
+  approvalCreditReceiver?: ApprovalCreditReceiver;
   disconnect?: (error?: AppFailureWire) => void;
   hostClosing: boolean;
   readonly lifecycle: ReturnType<typeof createReadonlyStore<AppLifecycle>>;
@@ -620,6 +641,8 @@ function createRootRuntime(
           options.state.forward = undefined;
           options.state.activate = undefined;
           options.state.statusAction = undefined;
+          if (options.state.approvalCreditReceiver)
+            options.state.approvalCreditReceiver.close();
           options.state.noticeAction = undefined;
           options.state.noticeActions.clear();
           options.state.desktopNoticeKeys.clear();
@@ -941,6 +964,20 @@ function createRootUi(
       // Actions are checked against this as soon as the App declares it.
       state.statusItems = parsed;
       await callRpc(remote.reportStatus(parsed), parseVoidResult);
+    },
+    async reportApprovalPreview(
+      preview: Parameters<NonNullable<HostUi["reportApprovalPreview"]>>[0],
+      onCredit?: (text: string | null) => void,
+    ) {
+      assertConnected();
+      if (state.approvalCreditReceiver) state.approvalCreditReceiver.close();
+      const receiver = new ApprovalCreditReceiver((text) => onCredit?.(text));
+      state.approvalCreditReceiver = receiver;
+      using stub = new RpcStub(receiver);
+      await callRpc(
+        remote.reportApprovalPreview(parseApprovalPreview(preview), stub),
+        parseVoidResult,
+      );
     },
     async reportAgentActivity(
       activity: Parameters<NonNullable<HostUi["reportAgentActivity"]>>[0],

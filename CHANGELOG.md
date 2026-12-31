@@ -1,5 +1,20 @@
 # @fungi.computer/agar-browser
 
+## 0.7.0
+
+### Minor Changes
+
+- Changes since 0.6.12:
+
+  - fix(credits): refresh open cards with the shared balance
+  - fix(credits): bind previews to approval authority and clarify costs
+  - feat(credits): preview open approval ceilings in the credit bar
+
+### Patch Changes
+
+- Updated dependencies
+  - @fungi.computer/agar@0.64.0
+
 ## 0.6.12
 
 ### Patch Changes

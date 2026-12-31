@@ -357,6 +357,72 @@ function message(
 }
 
 describe("mounted App SDK doors", () => {
+  it("carries a structured approval quote over the mounted frame RPC without spending", async () => {
+    let publish: ((text: string | null) => Promise<void>) | undefined;
+    const reportApprovalPreview = vi.fn<
+      NonNullable<AppHostHandlers["reportApprovalPreview"]>
+    >(async (_reference, receive) => {
+      publish = receive;
+      await receive("$20.00 left, at least $19.39999 after this");
+    });
+    const { mount, restore } = await prepareMount(
+      false,
+      undefined,
+      undefined,
+      undefined,
+      [],
+      undefined,
+      undefined,
+      { reportApprovalPreview },
+    );
+    const quote = {
+      recordId: "image",
+      revision: 3,
+    };
+    try {
+      const credit = vi.fn();
+      await mount.root.ui.reportApprovalPreview?.(quote, credit);
+      expect(credit).toHaveBeenLastCalledWith(
+        "$20.00 left, at least $19.39999 after this",
+      );
+      expect(reportApprovalPreview).toHaveBeenLastCalledWith(
+        quote,
+        expect.any(Function),
+      );
+      await publish?.(null);
+      expect(credit).toHaveBeenLastCalledWith(null);
+      await publish?.("$1.00 left, at least $0.39999 after this");
+      expect(credit).toHaveBeenLastCalledWith(
+        "$1.00 left, at least $0.39999 after this",
+      );
+      const old = publish;
+      await mount.root.ui.reportApprovalPreview?.(null);
+      expect(reportApprovalPreview).toHaveBeenLastCalledWith(
+        null,
+        expect.any(Function),
+      );
+      credit.mockClear();
+      await old?.("late old balance");
+      expect(credit).not.toHaveBeenCalled();
+      const invented = {
+        ...quote,
+        priceMilliunits: 0,
+        expiresAt: Date.now() + 60_000,
+      };
+      await expect(
+        mount.root.ui.reportApprovalPreview?.(invented),
+      ).rejects.toMatchObject({ code: "INVALID_ARGUMENT" });
+      expect(reportApprovalPreview).toHaveBeenCalledTimes(2);
+      const connected = vi.fn();
+      await mount.root.ui.reportApprovalPreview?.(quote, connected);
+      mount.root.dispose();
+      expect(connected).toHaveBeenLastCalledWith(null);
+    } finally {
+      mount.root.dispose();
+      mount.host.dispose();
+      restore();
+    }
+  });
   it(
     "rejects an invalid host origin before claiming an iframe mount",
     invalidHostOrigin,

@@ -1451,6 +1451,7 @@ it("LAW: synchronous command supervision isolates a throwing fatal callback", as
     reportFocus: unused,
     reportNavigation: unused,
     reportAgentActivity: unused,
+    reportApprovalPreview: unused,
     reportAgentSessionSelection: unused,
     notify: unused,
     clearNotice: unused,
