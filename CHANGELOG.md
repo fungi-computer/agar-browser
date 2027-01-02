@@ -1,5 +1,18 @@
 # @fungi.computer/agar-browser
 
+## 0.7.11
+
+### Patch Changes
+
+- Changes since 0.7.10:
+
+  - fix: keep credit refusals truthful and explicitly retryable
+
+- Updated dependencies
+- Updated dependencies
+  - @fungi.computer/agar@0.69.3
+  - @fungi.computer/cairn@0.1.4
+
 ## 0.7.10
 
 ### Patch Changes

@@ -8,6 +8,7 @@ import {
   parseStatusAction,
   parseStatusItems,
   parseApprovalPreview,
+  parseCreditNoticeFactsResult,
 } from "@fungi.computer/agar/host-contract";
 import * as Schema from "effect/Schema";
 /**
@@ -945,6 +946,13 @@ function createRootUi(
       return await callRpc(
         remote.openSetup(parseSetupNeed(need)),
         parseSetupOutcomeResult,
+      );
+    },
+    async creditNoticeFacts() {
+      assertConnected();
+      return await callRpc(
+        remote.creditNoticeFacts(),
+        parseCreditNoticeFactsResult,
       );
     },
     async openTeamBilling() {

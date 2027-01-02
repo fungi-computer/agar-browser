@@ -1447,6 +1447,7 @@ it("LAW: synchronous command supervision isolates a throwing fatal callback", as
     requestAppPermissions: unused,
     openSetup: unused,
     openTeamBilling: unused,
+    creditNoticeFacts: unused,
     openDesktopSettings: unused,
     reportFocus: unused,
     reportNavigation: unused,
